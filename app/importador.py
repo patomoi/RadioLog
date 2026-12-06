@@ -4,9 +4,10 @@
 Importador de RadioLog: lee tu planilla (.ods o .xlsx) y la pasa a radiolog.db.
 
 Desde la ventana:   Archivo > Importar desde Excel / ODS…   (muestra primero una vista previa)
-Desde la terminal:  python3 importador.py RadioLog_2026.ods             (solo vista previa)
-                    python3 importador.py RadioLog_2026.ods --aplicar   (importa de verdad)
-                    (en Windows: python en vez de python3)
+Desde la terminal, en la carpeta principal (donde está radiolog.pyw):
+    python3 -m app.importador RadioLog_2026.ods             (solo vista previa)
+    python3 -m app.importador RadioLog_2026.ods --aplicar   (importa de verdad)
+    (en Windows: python en vez de python3)
 
 - No necesita pandas: el .ods se lee directamente. Para .xlsx hace falta openpyxl.
 - Antes de importar de verdad se hace un respaldo de la base.
@@ -20,8 +21,8 @@ import xml.etree.ElementTree as ET
 from datetime import date, datetime, time
 from pathlib import Path
 
-from radiolog import (RANGOS, BaseDatos, a_khz, a_utc, banda_metros,
-                      normalizar, normalizar_hora, validar_fecha, validar_sinpo)
+from .radiolog import (RANGOS, BaseDatos, a_khz, a_utc, banda_metros,
+                       normalizar, normalizar_hora, validar_fecha, validar_sinpo)
 
 # Hoja de la planilla -> banda
 HOJAS_LOG = {"log mw": "MW", "log sw bc": "SW", "log sw ham": "SW", "log fm bc": "FM"}

@@ -7,32 +7,45 @@ Python + SQLite + Tkinter, sin dependencias externas.
   - Linux (Arch/EndeavourOS): sudo pacman -S tk
   - Windows: viene con Python; la hora local se obtiene de la configuración del sistema operativo
 
-Uso:  python3 radiolog.py   (Linux)   |   python radiolog.py  o doble clic en radiolog.pyw   (Windows)
-La base de datos (radiolog.db) se crea junto al script.
+Uso:  doble clic en radiolog.pyw (Windows)   |   python3 radiolog.pyw (Linux)
 
-Archivos que deben estar en la misma carpeta:
-  radiolog.py      el programa (interfaz y base de datos)
-  herramientas.py  horarios EiBi, informes de recepción, exportaciones y estadísticas
-  importador.py    importación desde Excel / ODS
-  radiolog.pyw     lanzador sin consola para Windows
+Estructura de la carpeta:
+  radiolog.pyw          lanzador (lo único que se abre)
+  radiolog.db           tu base de datos (se crea sola)
+  respaldos/            copias de seguridad
+  app/
+    __init__.py         nombre y versión del programa
+    radiolog.py         este archivo: interfaz y base de datos
+    herramientas.py     horarios EiBi, informes de recepción, exportaciones y estadísticas
+    importador.py       importación desde Excel / ODS
+    ayuda.py            texto de la guía de uso
 """
 
+if __package__ in (None, ""):
+    raise SystemExit("Abre RadioLog con radiolog.pyw (en la carpeta principal), no con este archivo.")
+
+import json
+import platform
 import re
 import sqlite3
+import sys
 import tkinter as tk
 import tkinter.font as tkfont
+import traceback
 import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
-import herramientas
+from . import APP_AUTOR, APP_NOMBRE, APP_VERSION, ayuda, herramientas
 
 # ══════════════════════════════════════════════════════════════════════════
 #  1. CONSTANTES
 # ══════════════════════════════════════════════════════════════════════════
 
-DB_PATH = Path(__file__).with_name("radiolog.db")
+# La base de datos vive en la carpeta principal, junto al lanzador (no dentro de app/)
+RAIZ = Path(__file__).resolve().parent.parent
+DB_PATH = RAIZ / "radiolog.db"
 
 # La hora local y sus reglas (incluido el horario de verano) se obtienen
 # directamente del sistema operativo. No requiere instalar tzdata.
@@ -57,6 +70,8 @@ IDIOMAS_INICIALES = ("Alemán", "Árabe", "Chino", "Coreano", "Español", "Esper
 DEFECTOS_BANDA = {"MW": ("AM", "MW DX"), "SW": ("AM", "Broadcast"), "FM": ("FM", "FM Local")}
 
 MODOS_VHF = ("FM", "NFM", "AM", "DMR", "P25", "Digital")
+# Cuadros de parámetros que aparecen al elegir un modo en Frecuencias (se editan en Catálogos)
+PARAMETROS_MODO = {"DMR": "TG, CC, Slot", "P25": "NAC, TG"}
 SERVICIOS_VHF = (
     "Bomberos", "Ambulancia / SAMU", "Carabineros", "PDI", "Marina",
     "Aeronáutico", "Radioaficionados", "Seguridad", "Municipal", "Otro",
@@ -116,6 +131,7 @@ CREATE TABLE IF NOT EXISTS frecuencias_vhf (
     tipo            TEXT,
     verificada      TEXT,
     fecha_verif     TEXT,
+    parametros      TEXT,                       -- JSON: {"TG": "91", "CC": "1"}
     notas           TEXT
 );
 
@@ -126,7 +142,7 @@ CREATE TABLE IF NOT EXISTS idiomas (nombre TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS tipos_recepcion (nombre TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS servicios_vhf (nombre TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS tipos_vhf (nombre TEXT PRIMARY KEY);
-CREATE TABLE IF NOT EXISTS modos_vhf (nombre TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS modos_vhf (nombre TEXT PRIMARY KEY, parametros TEXT);
 
 CREATE TABLE IF NOT EXISTS emisoras_locales (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -273,6 +289,31 @@ def hoy():
     return datetime.now().strftime("%Y-%m-%d")
 
 
+def lista_parametros(texto):
+    """'TG, CC; Slot' -> ['TG', 'CC', 'Slot'] (sin repetidos, hasta 8, de hasta 20 letras)."""
+    vistos, salida = set(), []
+    for parte in re.split(r"[,;]", str(texto or "")):
+        parte = parte.strip()[:20]
+        if parte and parte.lower() not in vistos:
+            vistos.add(parte.lower())
+            salida.append(parte)
+    return salida[:8]
+
+
+def leer_parametros(texto):
+    """Lee el JSON guardado en frecuencias_vhf.parametros; devuelve siempre un dict."""
+    try:
+        datos = json.loads(texto) if texto else {}
+    except (TypeError, ValueError):
+        return {}
+    return {str(k): str(v) for k, v in datos.items()} if isinstance(datos, dict) else {}
+
+
+def fmt_parametros(texto):
+    """'{"TG": "91", "CC": "1"}' -> 'TG 91 · CC 1'."""
+    return " · ".join(f"{k} {v}" for k, v in leer_parametros(texto).items())
+
+
 def clave_natural(texto):
     """Clave para ordenar una columna de la tabla: los números van como números ('9' antes
     que '10'; '98.1 MHz' y '6150 kHz' por su valor) y el texto sin tildes ni mayúsculas."""
@@ -326,6 +367,10 @@ class BaseDatos:
                                      ("modos_vhf", MODOS_VHF, "modo")):
             usados = self.distintos("frecuencias_vhf", columna)
             self._sembrar(tabla, tuple(dict.fromkeys((*base, *usados))))
+        # Parámetros de fábrica de DMR y P25 (solo si nunca los definiste: NULL, no vacío)
+        for modo, parametros in PARAMETROS_MODO.items():
+            self.con.execute("UPDATE modos_vhf SET parametros = ? WHERE nombre = ? AND parametros IS NULL",
+                             (parametros, modo))
         self.con.commit()
 
     def _sembrar(self, tabla, nombres):
@@ -338,19 +383,36 @@ class BaseDatos:
         for nueva in ("informe_enviado", "qsl_fecha"):
             if nueva not in columnas:
                 self.con.execute(f"ALTER TABLE escuchas ADD COLUMN {nueva} TEXT")
+        for tabla in ("frecuencias_vhf", "modos_vhf"):
+            columnas = {r[1] for r in self.con.execute(f"PRAGMA table_info({tabla})")}
+            if "parametros" not in columnas:
+                self.con.execute(f"ALTER TABLE {tabla} ADD COLUMN parametros TEXT")
 
     def cerrar(self):
         self.con.close()
 
     def respaldar(self):
-        """Copia la base completa junto al original y devuelve la ruta del respaldo."""
-        ruta = Path(self.ruta).with_name(f"radiolog_respaldo_{datetime.now():%Y%m%d_%H%M%S}.db")
+        """Copia la base completa a la carpeta respaldos/ y devuelve la ruta."""
+        carpeta = Path(self.ruta).parent / "respaldos"
+        carpeta.mkdir(exist_ok=True)
+        ruta = carpeta / f"radiolog_respaldo_{datetime.now():%Y%m%d_%H%M%S}.db"
         destino = sqlite3.connect(ruta)
         try:
             self.con.backup(destino)
         finally:
             destino.close()
         return ruta
+
+    def parametros_modo(self, modo):
+        """Nombres de los cuadros de parámetros de un modo VHF (lista vacía si no tiene)."""
+        fila = self.con.execute("SELECT parametros FROM modos_vhf WHERE nombre = ? COLLATE NOCASE",
+                                (modo or "",)).fetchone()
+        return lista_parametros(fila[0]) if fila and fila[0] else []
+
+    def set_parametros_modo(self, modo, texto):
+        self.con.execute("UPDATE modos_vhf SET parametros = ? WHERE nombre = ?",
+                         (", ".join(lista_parametros(texto)), modo))
+        self.con.commit()
 
     def get_config(self, clave, defecto=None):
         fila = self.con.execute("SELECT valor FROM config WHERE clave = ?", (clave,)).fetchone()
@@ -594,7 +656,12 @@ class DialogoCatalogos(tk.Toplevel):
         ttk.Button(botones, text="Agregar", command=self.agregar).pack(side="left")
         ttk.Button(botones, text="Renombrar", command=self.renombrar).pack(side="left", padx=6)
         ttk.Button(botones, text="Eliminar", command=self.eliminar).pack(side="left")
+        self.btn_params = ttk.Button(botones, text="Parámetros…", command=self.editar_parametros)
+        self.btn_params.pack(side="left", padx=6)
         ttk.Button(botones, text="Cerrar", command=self.destroy).pack(side="right")
+        self.lbl_params = ttk.Label(marco, text="", style="Conv.TLabel", wraplength=480)
+        self.lbl_params.pack(fill="x", pady=(8, 0))
+        self.lista.bind("<<ListboxSelect>>", lambda _e: self._estado_params())
         self.cargar()
         try:                      # en Linux grab_set falla si la ventana aún no se dibujó
             self.wait_visibility()
@@ -613,6 +680,38 @@ class DialogoCatalogos(tk.Toplevel):
         self.lista.delete(0, "end")
         for nombre in self.db.nombres(self._tabla()):
             self.lista.insert("end", nombre)
+        self._estado_params()
+
+    def _estado_params(self):
+        """El botón «Parámetros…» solo sirve en Modos VHF; ahí se muestran los del modo elegido."""
+        es_modos = self._tabla() == "modos_vhf"
+        self.btn_params.state(["!disabled"] if es_modos else ["disabled"])
+        modo = self._seleccion()
+        if es_modos and modo:
+            lista = self.db.parametros_modo(modo)
+            self.lbl_params.config(text=f"Cuadros de {modo}: " + (", ".join(lista) if lista else "ninguno"))
+        else:
+            self.lbl_params.config(text="")
+
+    def _pedir_parametros(self, modo):
+        texto = simpledialog.askstring(
+            f"Parámetros de {modo}",
+            "Nombres de los cuadros que aparecen al elegir este modo,\n"
+            "separados por coma (ej.: TG, CC, Slot).\n"
+            "Déjalo vacío si no necesita ninguno.",
+            initialvalue=", ".join(self.db.parametros_modo(modo)), parent=self)
+        if texto is None:
+            return
+        self.db.set_parametros_modo(modo, texto)
+        self._estado_params()
+        self.al_cambiar()
+
+    def editar_parametros(self):
+        modo = self._seleccion()
+        if self._tabla() != "modos_vhf" or not modo:
+            messagebox.showinfo("Parámetros", "Elige un modo de la lista «Modos VHF».", parent=self)
+            return
+        self._pedir_parametros(modo)
 
     def _seleccion(self):
         sel = self.lista.curselection()
@@ -629,6 +728,8 @@ class DialogoCatalogos(tk.Toplevel):
         self.db.agregar_nombre(self._tabla(), nombre)
         self.cargar()
         self.al_cambiar()
+        if self._tabla() == "modos_vhf":      # un modo nuevo: preguntar de inmediato sus cuadros
+            self._pedir_parametros(nombre)
 
     def renombrar(self):
         anterior = self._seleccion()
@@ -1229,6 +1330,11 @@ class PestanaEscuchas(PestanaCRUD):
 # ── Pestaña 2: Frecuencias ──────────────────────────────────────────────
 
 class PestanaVHF(PestanaCRUD):
+    def __init__(self, padre, db):
+        self.params_vars = {}      # nombre del parámetro -> StringVar de su cuadro
+        self.params_extra = {}     # parámetros del registro cargado que el modo ya no define
+        super().__init__(padre, db)
+
     TABLA = "frecuencias_vhf"
     ORDEN = "frecuencia_mhz ASC, id ASC"
     COLUMNAS_FORM = 5
@@ -1256,11 +1362,23 @@ class PestanaVHF(PestanaCRUD):
         ("frecuencia", "MHz", 90), ("modo", "Modo", 60), ("tono", "Tono", 80),
         ("servicio", "Servicio", 130), ("institucion", "Institución", 230),
         ("ciudad", "Ciudad / zona", 140), ("tipo", "Tipo", 90),
-        ("verificada", "Verif.", 55), ("fecha_verif", "Fecha verif.", 90), ("notas", "Notas", 260),
+        ("verificada", "Verif.", 55), ("fecha_verif", "Fecha verif.", 90),
+        ("parametros", "Parámetros", 150), ("notas", "Notas", 260),
     )
 
     def despues_de_construir(self):
         self.w["verificada"].bind("<<ComboboxSelected>>", self._al_verificar)
+        # Fila de parámetros del modo: sus cuadros los define el catálogo «Modos VHF»
+        self.marco_params = ttk.LabelFrame(self, text="Parámetros del modo", padding=(8, 4))
+        self.marco_params.pack(fill="x", pady=(6, 0), after=self.marco_form)
+        self.cuadros_params = ttk.Frame(self.marco_params)
+        self.cuadros_params.pack(side="left", fill="x", expand=True)
+        ttk.Button(self.marco_params, text="Definir…",
+                   command=lambda: self.winfo_toplevel().administrar_catalogos("modos_vhf")
+                   ).pack(side="right")
+        for evento in ("<<ComboboxSelected>>", "<FocusOut>", "<Return>"):
+            self.w["modo"].bind(evento, self._actualizar_params)
+        self._actualizar_params()
         ttk.Button(self.barra, text="Exportar a CHIRP…", command=self.exportar_chirp).pack(side="left", padx=(0, 6))
         self.poner_defaults()
 
@@ -1285,6 +1403,46 @@ class PestanaVHF(PestanaCRUD):
         if omitidas:
             texto += f" ({omitidas} omitidas por ser modos digitales)"
         self.mostrar_aviso(texto + ".")
+
+    def _actualizar_params(self, _evento=None, guardados=None):
+        """Dibuja los cuadros del modo elegido. Lo ya escrito se conserva si el nombre coincide."""
+        if not hasattr(self, "cuadros_params"):
+            return
+        etiquetas = self.db.parametros_modo(self._leer("modo"))
+        if guardados is not None:
+            self.params_extra = {k: v for k, v in guardados.items() if k not in etiquetas}
+        etiquetas = etiquetas + [k for k in self.params_extra if k not in etiquetas]
+        escrito = dict(guardados) if guardados is not None else {k: v.get() for k, v in self.params_vars.items()}
+        if list(self.params_vars) == etiquetas and (etiquetas or self.cuadros_params.winfo_children()):
+            # mismos cuadros: no se redibujan (así no se pierde el foco al hacer clic en uno)
+            if guardados is not None:
+                for k, var in self.params_vars.items():
+                    var.set(escrito.get(k, ""))
+            return
+        for hijo in self.cuadros_params.winfo_children():
+            hijo.destroy()
+        self.params_vars = {}
+        for etiqueta in etiquetas:
+            celda = ttk.Frame(self.cuadros_params)
+            celda.pack(side="left", padx=(0, 12))
+            ttk.Label(celda, text=etiqueta).pack(anchor="w")
+            var = tk.StringVar(value=escrito.get(etiqueta, ""))
+            ttk.Entry(celda, textvariable=var, width=12).pack(anchor="w")
+            self.params_vars[etiqueta] = var
+        if not etiquetas:
+            ttk.Label(self.cuadros_params, style="Conv.TLabel",
+                      text="Este modo no tiene parámetros extra.").pack(anchor="w")
+
+    def limpiar(self):
+        super().limpiar()
+        self.params_extra = {}
+        for var in self.params_vars.values():
+            var.set("")
+        self._actualizar_params()
+
+    def al_refrescar(self):
+        super().al_refrescar()
+        self._actualizar_params()
 
     def _al_verificar(self, _evento=None):
         if self._leer("verificada") == "Sí" and not self._leer("fecha_verif"):
@@ -1316,6 +1474,9 @@ class PestanaVHF(PestanaCRUD):
             "servicio": servicio, "institucion": self._leer("institucion"),
             "ciudad": self._leer("ciudad"), "tipo": self._leer("tipo"),
             "verificada": self._leer("verificada"), "fecha_verif": fecha_verif,
+            "parametros": json.dumps(
+                {k: v.get().strip() for k, v in self.params_vars.items() if v.get().strip()},
+                ensure_ascii=False) if any(v.get().strip() for v in self.params_vars.values()) else "",
             "notas": self._leer("notas"),
         }
 
@@ -1324,13 +1485,14 @@ class PestanaVHF(PestanaCRUD):
         for clave in ("modo", "tono", "servicio", "institucion", "ciudad", "tipo",
                       "verificada", "fecha_verif", "notas"):
             self._escribir(clave, fila[clave])
+        self._actualizar_params(guardados=leer_parametros(fila["parametros"]))
 
     def valores_tabla(self, fila):
         return (
             fmt_mhz(fila["frecuencia_mhz"]), _t(fila["modo"]), _t(fila["tono"]),
             _t(fila["servicio"]), _t(fila["institucion"]), _t(fila["ciudad"]),
             _t(fila["tipo"]), _t(fila["verificada"]), _t(fila["fecha_verif"]),
-            _t(fila["notas"]).replace("\n", " "),
+            fmt_parametros(fila["parametros"]), _t(fila["notas"]).replace("\n", " "),
         )
 
 
@@ -1954,6 +2116,167 @@ class PaginaEstadisticas(ttk.Frame):
         self.clipboard_append(self.txt.get("1.0", "end").strip())
 
 
+# ── Guía de uso y «Acerca de» ────────────────────────────────────────────
+
+class PaginaGuia(ttk.Frame):
+    """El manual dentro del programa: temas a la izquierda, texto a la derecha."""
+
+    def __init__(self, padre, db):
+        super().__init__(padre, padding=8)
+        self.db = db
+        self.visibles = []                 # posiciones de ayuda.SECCIONES que se ven en la lista
+        self.v_buscar = tk.StringVar()
+        izq = ttk.Frame(self)
+        izq.pack(side="left", fill="y", padx=(0, 10))
+        ttk.Label(izq, text="Buscar en la guía:").pack(anchor="w")
+        ttk.Entry(izq, textvariable=self.v_buscar, width=30).pack(fill="x", pady=(2, 8))
+        self.lista = tk.Listbox(izq, width=30, exportselection=False, activestyle="none",
+                                relief="flat", highlightthickness=1, font=fuente(10))
+        self.lista.pack(fill="y", expand=True)
+        ttk.Button(izq, text=f"Acerca de {APP_NOMBRE}…",
+                   command=lambda: self.winfo_toplevel().acerca_de()).pack(fill="x", pady=(8, 0))
+        der = ttk.Frame(self)
+        der.pack(side="left", fill="both", expand=True)
+        self.txt = tk.Text(der, wrap="word", relief="flat", highlightthickness=1, padx=16, pady=12,
+                           font=fuente(10), cursor="arrow")
+        sb = ttk.Scrollbar(der, orient="vertical", command=self.txt.yview)
+        self.txt.configure(yscrollcommand=sb.set)
+        self.txt.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+        self.txt.tag_configure("titulo", font=fuente(16, "bold"), spacing3=8)
+        self.txt.tag_configure("sub", font=fuente(11, "bold"), spacing1=10, spacing3=3)
+        self.txt.tag_configure("item", lmargin1=14, lmargin2=28)
+        self.txt.tag_configure("hallazgo")
+        self.lista.bind("<<ListboxSelect>>", lambda _e: self.mostrar())
+        self.v_buscar.trace_add("write", lambda *_: self.filtrar())
+        self.filtrar()
+
+    def aplicar_colores(self, p):
+        self.lista.configure(background=p["campo"], foreground=p["texto"], selectbackground=p["acento"],
+                             selectforeground="#ffffff", highlightbackground=p["borde"])
+        self.txt.configure(background=p["campo"], foreground=p["texto"], insertbackground=p["texto"],
+                           highlightbackground=p["borde"], selectbackground=p["acento"])
+        self.txt.tag_configure("titulo", foreground=p["texto"])
+        self.txt.tag_configure("sub", foreground=p["conv"])
+        self.txt.tag_configure("hallazgo", background=p["acento"], foreground="#ffffff")
+
+    def _actual(self):
+        """Posición en ayuda.SECCIONES del tema seleccionado (o None)."""
+        sel = self.lista.curselection()
+        return self.visibles[sel[0]] if sel and sel[0] < len(self.visibles) else None
+
+    def filtrar(self):
+        consulta = normalizar(self.v_buscar.get())
+        anterior = self._actual()
+        self.visibles = [i for i, (titulo, cuerpo) in enumerate(ayuda.SECCIONES)
+                         if not consulta or consulta in normalizar(titulo + " " + cuerpo)]
+        self.lista.delete(0, "end")
+        for i in self.visibles:
+            self.lista.insert("end", ayuda.SECCIONES[i][0])
+        if self.visibles:
+            pos = self.visibles.index(anterior) if anterior in self.visibles else 0
+            self.lista.selection_set(pos)
+            self.lista.see(pos)
+        self.mostrar()
+
+    def mostrar(self):
+        i = self._actual()
+        self.txt.configure(state="normal")
+        self.txt.delete("1.0", "end")
+        if i is None:
+            self.txt.insert("end", "Ningún tema coincide con la búsqueda.")
+        else:
+            titulo, cuerpo = ayuda.SECCIONES[i]
+            self.txt.insert("end", titulo + "\n", "titulo")
+            for linea in cuerpo.strip().splitlines():
+                if linea.startswith("## "):
+                    self.txt.insert("end", linea[3:] + "\n", "sub")
+                elif linea.startswith("• "):
+                    self.txt.insert("end", linea + "\n", "item")
+                else:
+                    self.txt.insert("end", linea + "\n")
+            self._resaltar()
+        self.txt.configure(state="disabled")
+        self.txt.yview_moveto(0)
+
+    def _resaltar(self):
+        """Marca en el texto lo que se está buscando."""
+        consulta = self.v_buscar.get().strip()
+        if not consulta:
+            return
+        inicio = "1.0"
+        while True:
+            pos = self.txt.search(consulta, inicio, stopindex="end", nocase=True)
+            if not pos:
+                break
+            fin = f"{pos}+{len(consulta)}c"
+            self.txt.tag_add("hallazgo", pos, fin)
+            inicio = fin
+
+
+class DialogoAcerca(tk.Toplevel):
+    """Nombre, versión y datos del sistema y de tu base (útil para pedir ayuda)."""
+
+    def __init__(self, padre, db):
+        super().__init__(padre)
+        p = padre.paleta
+        self.title(f"Acerca de {APP_NOMBRE}")
+        self.configure(background=p["fondo"])
+        self.transient(padre)
+        self.resizable(False, False)
+        self.info = self.informacion(db)
+        marco = ttk.Frame(self, padding=18)
+        marco.pack(fill="both", expand=True)
+        ttk.Label(marco, text=APP_NOMBRE, font=fuente(20, "bold")).pack(anchor="w")
+        ttk.Label(marco, text=f"Versión {APP_VERSION}", style="Conv.TLabel").pack(anchor="w", pady=(0, 8))
+        ttk.Label(marco, wraplength=480, justify="left",
+                  text="Registro de escuchas de radio (MW · SW · FM) y directorio de frecuencias "
+                       "VHF/UHF, con horarios de emisoras, informes de recepción y seguimiento de QSL."
+                  ).pack(anchor="w")
+        if APP_AUTOR:
+            ttk.Label(marco, text=f"Autor: {APP_AUTOR}").pack(anchor="w", pady=(8, 0))
+        caja = tk.Text(marco, width=64, height=len(self.info.splitlines()) + 2, wrap="word", relief="flat",
+                       highlightthickness=1, font="TkFixedFont", background=p["campo"],
+                       foreground=p["texto"], highlightbackground=p["borde"])
+        caja.insert("1.0", self.info)
+        caja.configure(state="disabled")
+        caja.pack(fill="x", pady=(12, 0))
+        ttk.Label(marco, wraplength=480, justify="left", style="Conv.TLabel",
+                  text="Horarios de emisoras: EiBi (www.eibispace.de). Memorias de equipo: formato CHIRP. "
+                       "Hecho con Python, SQLite y Tkinter."
+                  ).pack(anchor="w", pady=(12, 0))
+        botones = ttk.Frame(marco)
+        botones.pack(fill="x", pady=(14, 0))
+        ttk.Button(botones, text="Copiar información", command=self.copiar).pack(side="left")
+        ttk.Button(botones, text="Guía de uso", command=self.abrir_guia).pack(side="left", padx=8)
+        ttk.Button(botones, text="Cerrar", command=self.destroy).pack(side="right")
+        self.lbl = ttk.Label(botones, text="", style="Aviso.TLabel")
+        self.lbl.pack(side="right", padx=10)
+
+    @staticmethod
+    def informacion(db):
+        ruta = Path(db.ruta)
+        kb = ruta.stat().st_size / 1024 if ruta.exists() else 0
+        return "\n".join((
+            f"{APP_NOMBRE} {APP_VERSION}",
+            f"Python {platform.python_version()}  ·  Tk {tk.TkVersion}  ·  SQLite {sqlite3.sqlite_version}",
+            f"Sistema: {platform.system()} {platform.release()}",
+            f"Base de datos: {ruta}  ({kb:,.0f} KB)",
+            f"Escuchas: {db.contar('escuchas'):,}  ·  Frecuencias: {db.contar('frecuencias_vhf'):,}"
+            f"  ·  Horarios EiBi: {db.contar('horarios'):,}",
+            f"Respaldos: {ruta.parent / 'respaldos'}",
+        ))
+
+    def copiar(self):
+        self.clipboard_clear()
+        self.clipboard_append(self.info)
+        self.lbl.config(text="Copiado.")
+
+    def abrir_guia(self):
+        self.master.mostrar_pagina("guia")
+        self.destroy()
+
+
 # ── Ventana de vista previa de la importación ────────────────────────────
 
 class VentanaImportacion(tk.Toplevel):
@@ -2079,7 +2402,7 @@ class PaginaInicio(ttk.Frame):
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("RadioLog")
+        self.title(f"{APP_NOMBRE} {APP_VERSION}")
         self.geometry("1240x780")
         self.minsize(1050, 650)
         self.db = BaseDatos()
@@ -2095,6 +2418,7 @@ class App(tk.Tk):
         self.mostrar_pagina("inicio")
         self._actualizar_reloj()
         self.bind_all("<Control-s>", self._guardar_actual)
+        self.bind_all("<F1>", lambda _e: self.mostrar_pagina("guia"))
         self.protocol("WM_DELETE_WINDOW", self._cerrar)
 
     def _crear_menu(self):
@@ -2112,17 +2436,21 @@ class App(tk.Tk):
         datos.add_command(label="Mis datos para informes…", command=self.mis_datos)
         datos.add_command(label="Importar horarios de EiBi…", command=self.importar_horarios)
         barra.add_cascade(label="Datos", menu=datos)
+        ayuda_menu = tk.Menu(barra, tearoff=0)
+        ayuda_menu.add_command(label="Guía de uso   (F1)", command=lambda: self.mostrar_pagina("guia"))
+        ayuda_menu.add_command(label=f"Acerca de {APP_NOMBRE}…", command=self.acerca_de)
+        barra.add_cascade(label="Ayuda", menu=ayuda_menu)
         p = self.paleta
-        for m in (barra, archivo, datos):
+        for m in (barra, archivo, datos, ayuda_menu):
             m.configure(background=p["panel"], foreground=p["texto"],
                         activebackground=p["acento"], activeforeground="#ffffff",
                         borderwidth=0)
-        self.menus = [barra, archivo, datos]
+        self.menus = [barra, archivo, datos, ayuda_menu]
 
     def _crear_estado(self):
         estado = ttk.Frame(self, padding=(10, 5))
         estado.pack(side="bottom", fill="x")
-        ttk.Label(estado, anchor="w", text=f"Base de datos: {DB_PATH}").pack(side="left")
+        ttk.Label(estado, anchor="w", text=f"Base de datos: {self.db.ruta}").pack(side="left")
         self.lbl_reloj = ttk.Label(estado, anchor="e", font=fuente(10, fija=True))
         self.lbl_reloj.pack(side="right")
 
@@ -2135,14 +2463,15 @@ class App(tk.Tk):
         self.sidebar.pack_propagate(False)
         tk.Label(self.sidebar, text="RadioLog", bg=p["panel"], fg=p["texto"],
                  font=fuente(19, "bold"), anchor="w").pack(fill="x", padx=18, pady=(22, 2))
-        tk.Label(self.sidebar, text="RADIO LISTENING LOG", bg=p["panel"], fg=p["tenue"],
+        tk.Label(self.sidebar, text=f"RADIO LISTENING LOG  ·  v{APP_VERSION}", bg=p["panel"], fg=p["tenue"],
                  font=fuente(8), anchor="w").pack(fill="x", padx=19, pady=(0, 24))
         tk.Frame(self.sidebar, bg=p["borde"], height=1).pack(fill="x", padx=14, pady=(0, 12))
         tk.Label(self.sidebar, text="ESPACIO DE TRABAJO", bg=p["panel"], fg=p["tenue"],
                  font=fuente(8, "bold"), anchor="w").pack(fill="x", padx=18, pady=(0, 7))
         for clave, etiqueta in (("inicio", "⌂   Inicio"), ("ingreso", "＋   Ingreso"),
                                 ("escuchas", "◉   Escuchas"), ("frecuencias", "⌁   Frecuencias"),
-                                ("horarios", "◷   Horarios"), ("estadisticas", "▤   Estadísticas")):
+                                ("horarios", "◷   Horarios"), ("estadisticas", "▤   Estadísticas"),
+                                ("guia", "?   Guía")):
             b = tk.Button(self.sidebar, text=etiqueta, anchor="w", relief="flat", bd=0,
                           padx=17, pady=8, cursor="hand2", font=fuente(10),
                           command=lambda k=clave: self.mostrar_pagina(k))
@@ -2177,6 +2506,7 @@ class App(tk.Tk):
         self.paginas["frecuencias"] = PestanaVHF(self.host, self.db)
         self.paginas["horarios"] = PaginaHorarios(self.host, self.db)
         self.paginas["estadisticas"] = PaginaEstadisticas(self.host, self.db)
+        self.paginas["guia"] = PaginaGuia(self.host, self.db)
         for pagina in self.paginas.values():
             pagina.pack_forget()
             if hasattr(pagina, "aplicar_colores"):
@@ -2197,6 +2527,7 @@ class App(tk.Tk):
             "frecuencias": ("Frecuencias", "Directorio de frecuencias y servicios"),
             "horarios": ("Horarios", "Qué emisoras están al aire (EiBi) · todo en UTC"),
             "estadisticas": ("Estadísticas", "Resumen de tu registro de escuchas"),
+            "guia": ("Guía de uso", "Cómo usar RadioLog · busca por tema"),
         }
         titulo, subtitulo = titulos[clave]
         self.lbl_titulo.config(text=titulo)
@@ -2243,6 +2574,21 @@ class App(tk.Tk):
     def mis_datos(self):
         DialogoMisDatos(self, self.db)
 
+    def acerca_de(self):
+        DialogoAcerca(self, self.db)
+
+    def report_callback_exception(self, tipo, valor, traza):
+        """Un error dentro de un botón o evento se muestra y se guarda (un .pyw no tiene consola)."""
+        detalle = "".join(traceback.format_exception(tipo, valor, traza))
+        try:
+            with open(RAIZ / "radiolog_error.log", "a", encoding="utf-8") as f:
+                f.write(f"--- {datetime.now():%Y-%m-%d %H:%M:%S}\n{detalle}\n")
+        except OSError:
+            pass
+        messagebox.showerror("Error inesperado",
+                             f"{valor}\n\nEl detalle quedó en radiolog_error.log, junto al lanzador.",
+                             parent=self)
+
     def respaldar(self):
         try:
             ruta = self.db.respaldar()
@@ -2278,7 +2624,7 @@ class App(tk.Tk):
         if not ruta:
             return
         try:
-            from importador import importar_archivo
+            from .importador import importar_archivo
             informe = importar_archivo(ruta, self.db, aplicar=False)
         except Exception as e:
             messagebox.showerror("No se pudo leer el archivo", str(e), parent=self)
@@ -2286,7 +2632,7 @@ class App(tk.Tk):
         VentanaImportacion(self, ruta, informe, lambda: self._aplicar_importacion(ruta))
 
     def _aplicar_importacion(self, ruta):
-        from importador import importar_archivo
+        from .importador import importar_archivo
         informe = importar_archivo(ruta, self.db, aplicar=True)
         self._refrescar_catalogos()
         messagebox.showinfo("Importación terminada", informe.resumen(), parent=self)
@@ -2303,7 +2649,3 @@ class App(tk.Tk):
 
 def main():
     App().mainloop()
-
-
-if __name__ == "__main__":
-    main()
