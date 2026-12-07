@@ -1,5 +1,28 @@
+# Tus datos
 radiolog.db
+radiolog.db-journal
+radiolog.db-wal
+radiolog.db-shm
 respaldos/
 radiolog_error.log
+
+# Planillas y archivos que descargas o exportas
+*.ods
+*.xlsx
+*.csv
+sked-*.csv
+escuchas_*.csv
+radiolog_chirp.csv
+informe_*.txt
+*.bak
+
+# Python
 __pycache__/
 *.pyc
+.venv/
+
+# Editor / sistema
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
