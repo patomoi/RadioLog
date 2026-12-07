@@ -1155,6 +1155,8 @@ class PestanaHistorial(ttk.Frame):
             f = self._fecha(clave)
             if f:
                 cond.append(f"fecha_utc {op} ?")
+                if op == "<=":      # una fecha vacía ("") también cumpliría <=
+                    cond.append("fecha_utc <> ''")
                 params.append(f)
             elif f is False and len(self.v[clave].get().strip()) >= 10:
                 avisos.append("fecha inválida (usa AAAA-MM-DD)")
@@ -1454,7 +1456,7 @@ class PaginaHorarios(ttk.Frame):
         self.db = db
         self.orden_col, self.orden_desc = None, False
         self.filas = {}                    # id -> fila de la tabla horarios que se ve ahora
-        self.fecha_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        self.fecha_utc = None      # None = usar la fecha UTC de hoy al buscar
         self._pendiente = None
         self.v = {"frec": tk.StringVar(), "tol": tk.StringVar(value="1"),
                   "hora": tk.StringVar(), "texto": tk.StringVar()}
@@ -1538,6 +1540,7 @@ class PaginaHorarios(ttk.Frame):
             var.set("")
         self.v["tol"].set("1")
         self.var_hora.set(False)
+        self.fecha_utc = None
         self.refrescar()
 
     def importar(self):
@@ -1575,7 +1578,8 @@ class PaginaHorarios(ttk.Frame):
             try:
                 h = normalizar_hora(self.v["hora"].get())
                 minuto = int(h[:2]) * 60 + int(h[3:])
-                dia = datetime.strptime(self.fecha_utc, "%Y-%m-%d").weekday()
+                fecha = self.fecha_utc or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+                dia = datetime.strptime(fecha, "%Y-%m-%d").weekday()
             except ValueError:
                 avisos.append("hora inválida (HH:MM)")
         # Se trae todo lo que coincide, se ordena y recién después se recorta a LIMITE:

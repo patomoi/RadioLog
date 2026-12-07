@@ -218,6 +218,11 @@ Cierra RadioLog, mueve radiolog.db a otra carpeta y vuelve a abrir: se crea una 
 """),
 
     ("Novedades por versión", """
+## 1.3.1
+• La importación desde la terminal ahora sí funciona sin Tk instalado.
+• El filtro «Hasta» del historial ya no incluye las escuchas sin fecha.
+• Horarios: el día de la semana se calcula con la fecha UTC actual, no con la del arranque.
+
 ## 1.3
 • La lógica y la base de datos pasaron a app/nucleo.py, sin tkinter: la importación desde la terminal ya no necesita Tk.
 • Las frecuencias con decimales (por ejemplo 11765.25) ya no se acortan al mostrarlas ni al editarlas.

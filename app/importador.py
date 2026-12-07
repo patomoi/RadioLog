@@ -21,7 +21,7 @@ import xml.etree.ElementTree as ET
 from datetime import date, datetime, time
 from pathlib import Path
 
-from .radiolog import (RANGOS, BaseDatos, a_khz, a_utc, banda_metros,
+from .nucleo import (RANGOS, BaseDatos, a_khz, a_utc, banda_metros,
                        normalizar, normalizar_hora, validar_fecha, validar_sinpo)
 
 # Hoja de la planilla -> banda
