@@ -1,1 +1,5 @@
 radiolog.db
+respaldos/
+radiolog_error.log
+__pycache__/
+*.pyc

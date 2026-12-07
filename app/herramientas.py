@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Herramientas de RadioLog. No usan interfaz gráfica ni dependen de radiolog.py,
+Herramientas de RadioLog. No usan interfaz gráfica (solo dependen de nucleo.py),
 así que se pueden probar desde la terminal:
 
   - Horarios de emisoras en onda corta (CSV de EiBi, www.eibispace.de)
@@ -16,25 +16,7 @@ import unicodedata
 from datetime import datetime
 from pathlib import Path
 
-
-# ══════════════════════════════════════════════════════════════════════════
-#  Utilidades mínimas
-# ══════════════════════════════════════════════════════════════════════════
-
-def normalizar(texto):
-    """Minúsculas y sin tildes, para comparar ('Rumanía' == 'rumania')."""
-    s = unicodedata.normalize("NFD", str(texto or ""))
-    return "".join(c for c in s if unicodedata.category(c) != "Mn").lower()
-
-
-def _t(v):
-    return "" if v is None else str(v)
-
-
-def mostrar_frec(khz, banda):
-    if banda == "FM":
-        return f"{round(khz / 1000, 3):g} MHz"
-    return f"{khz:g} kHz"
+from .nucleo import _t, fmt_num, mostrar_frec, normalizar
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -47,6 +29,52 @@ def mostrar_frec(khz, banda):
 
 _DIAS = ("Mo", "Tu", "We", "Th", "Fr", "Sa", "Su")      # lunes = 0, como datetime.weekday()
 _DIA_RE = "Mo|Tu|We|Th|Fr|Sa|Su"
+
+# Códigos ITU de país que usa EiBi -> nombre. Los que no estén aquí se muestran tal cual.
+PAISES_ITU = {
+    "AFG": "Afganistán", "AFS": "Sudáfrica", "AGL": "Angola", "ALB": "Albania", "ALG": "Argelia",
+    "ARG": "Argentina", "ARM": "Armenia", "ARS": "Arabia Saudita", "AUS": "Australia",
+    "AUT": "Austria", "AZE": "Azerbaiyán", "B": "Brasil", "BEL": "Bélgica", "BGD": "Bangladés",
+    "BLR": "Bielorrusia", "BOL": "Bolivia", "BUL": "Bulgaria", "CAN": "Canadá", "CHL": "Chile",
+    "CHN": "China", "CLM": "Colombia", "CME": "Camerún", "COG": "Congo", "CTR": "Costa Rica",
+    "CUB": "Cuba", "CVA": "Vaticano", "CYP": "Chipre", "CZE": "Chequia", "D": "Alemania",
+    "DNK": "Dinamarca", "DOM": "República Dominicana", "E": "España", "ECU": "Ecuador",
+    "EGY": "Egipto", "EST": "Estonia", "ETH": "Etiopía", "F": "Francia", "FIN": "Finlandia",
+    "G": "Reino Unido", "GEO": "Georgia", "GHA": "Ghana", "GRC": "Grecia", "GTM": "Guatemala",
+    "HND": "Honduras", "HNG": "Hungría", "HOL": "Países Bajos", "HRV": "Croacia", "HTI": "Haití",
+    "I": "Italia", "IND": "India", "INS": "Indonesia", "IRL": "Irlanda", "IRN": "Irán",
+    "IRQ": "Irak", "ISL": "Islandia", "ISR": "Israel", "J": "Japón", "JOR": "Jordania",
+    "KAZ": "Kazajistán", "KEN": "Kenia", "KOR": "Corea del Sur", "KRE": "Corea del Norte",
+    "KWT": "Kuwait", "LAO": "Laos", "LBN": "Líbano", "LBY": "Libia", "LTU": "Lituania",
+    "LUX": "Luxemburgo", "LVA": "Letonia", "MDA": "Moldavia", "MEX": "México", "MLA": "Malasia",
+    "MLT": "Malta", "MNG": "Mongolia", "MRC": "Marruecos", "MYA": "Myanmar", "NIC": "Nicaragua",
+    "NIG": "Nigeria", "NOR": "Noruega", "NPL": "Nepal", "NZL": "Nueva Zelanda", "OMA": "Omán",
+    "PAK": "Pakistán", "PHL": "Filipinas", "PNR": "Panamá", "POL": "Polonia", "POR": "Portugal",
+    "PRG": "Paraguay", "PRU": "Perú", "QAT": "Catar", "ROU": "Rumanía", "RUS": "Rusia",
+    "S": "Suecia", "SDN": "Sudán", "SLV": "El Salvador", "SNG": "Singapur", "SRB": "Serbia",
+    "SUI": "Suiza", "SVK": "Eslovaquia", "SVN": "Eslovenia", "SYR": "Siria", "THA": "Tailandia",
+    "TJK": "Tayikistán", "TKM": "Turkmenistán", "TUN": "Túnez", "TUR": "Turquía", "TWN": "Taiwán",
+    "UAE": "Emiratos Árabes Unidos", "UKR": "Ucrania", "URG": "Uruguay", "USA": "Estados Unidos",
+    "UZB": "Uzbekistán", "VEN": "Venezuela", "VTN": "Vietnam", "YEM": "Yemen",
+}
+
+# Códigos de idioma de EiBi que reconozco con seguridad. Los demás se muestran tal cual.
+IDIOMAS_EIBI = {
+    "A": "Árabe", "C": "Chino", "E": "Inglés", "F": "Francés", "G": "Alemán", "I": "Italiano",
+    "J": "Japonés", "K": "Coreano", "P": "Portugués", "R": "Ruso", "S": "Español", "T": "Turco",
+}
+
+
+def pais_itu(codigo):
+    """'CHL' -> 'Chile'; un código desconocido se devuelve igual."""
+    c = (codigo or "").strip()
+    return PAISES_ITU.get(c.upper(), c)
+
+
+def idioma_eibi(codigo):
+    """'S' -> 'Español'; un código desconocido se devuelve igual."""
+    c = (codigo or "").strip()
+    return IDIOMAS_EIBI.get(c.upper(), c)
 
 
 def minutos(hhmm):
@@ -142,7 +170,9 @@ def resumen_horarios(con):
 
 
 def buscar_horarios(con, khz=None, tolerancia=1.0, minuto=None, dia=None, texto="", limite=1000):
-    """Busca en los horarios. `minuto` (0-1439) y `dia` (lunes=0) son en UTC."""
+    """Busca en los horarios. `minuto` (0-1439) y `dia` (lunes=0) son en UTC.
+    El texto se busca en estación, país (código ITU o nombre), idioma (código o nombre),
+    objetivo y notas. `limite=None` devuelve todo lo que coincida."""
     sql, params = "SELECT * FROM horarios", []
     if khz is not None:
         sql += " WHERE khz BETWEEN ? AND ?"
@@ -162,10 +192,11 @@ def buscar_horarios(con, khz=None, tolerancia=1.0, minuto=None, dia=None, texto=
                 if d not in activos:
                     continue
         if texto and texto not in normalizar(
-                f"{r['estacion']} {r['itu']} {r['idioma']} {r['objetivo']} {r['notas']}"):
+                f"{r['estacion']} {r['itu']} {pais_itu(r['itu'])} {r['idioma']} "
+                f"{idioma_eibi(r['idioma'])} {r['objetivo']} {r['notas']}"):
             continue
         salida.append(r)
-        if len(salida) >= limite:
+        if limite and len(salida) >= limite:
             break
     return salida
 
@@ -211,7 +242,7 @@ def informe_recepcion(fila, yo=None, idioma="es"):
     if sinpo:
         detalle = desglose_sinpo(sinpo, idioma)
         sinpo = f"{sinpo} ({detalle})" if detalle else sinpo
-    solar = " · ".join(f"{n} {fila[c]:g}" for n, c in (("SFI", "sfi"), ("K", "k"), ("A", "a"))
+    solar = " · ".join(f"{n} {fmt_num(fila[c])}" for n, c in (("SFI", "sfi"), ("K", "k"), ("A", "a"))
                        if fila[c] is not None)
     etiquetas = (
         (("Station", "Frequency", "Date and time (UTC)", "Language", "Transmitter site", "Mode",
@@ -260,7 +291,14 @@ _COLUMNAS_CSV = ("fecha_utc", "hora_utc", "fecha_local", "hora_local", "banda", 
 
 def _num(v):
     """Número con coma decimal, que es lo que esperan Excel y LibreOffice en español."""
-    return "" if v is None else f"{v:g}".replace(".", ",")
+    return "" if v is None else fmt_num(v).replace(".", ",")
+
+
+def _celda(valor):
+    """Texto seguro para una planilla: si empieza como una fórmula (= + - @), Excel la
+    ejecutaría; el apóstrofo inicial la deja como texto."""
+    s = _t(valor)
+    return "'" + s if s[:1] in ("=", "+", "-", "@", "\t", "\r") else s
 
 
 def exportar_escuchas_csv(ruta, filas):
@@ -281,7 +319,7 @@ def exportar_escuchas_csv(ruta, filas):
                 elif c in ("sfi", "k", "a"):
                     fila.append(_num(r[c]))
                 else:
-                    fila.append(_t(r[c]))
+                    fila.append(_celda(r[c]))
             w.writerow(fila)
             n += 1
     return n
@@ -347,9 +385,11 @@ def exportar_chirp(ruta, filas):
 
 def novedades(con):
     """{id de escucha: '★ País' | '★ Estación' | '★ País y estación'} para la PRIMERA vez
-    que registraste cada país y cada estación (en orden cronológico)."""
+    que registraste cada país y cada estación (en orden cronológico). Las escuchas sin
+    fecha se consideran las últimas, para que no le quiten la marca a las que sí tienen."""
     paises, estaciones, marcas = set(), set(), {}
-    for r in con.execute("SELECT id, estacion, pais FROM escuchas ORDER BY fecha_utc, hora_utc, id"):
+    for r in con.execute("SELECT id, estacion, pais FROM escuchas "
+                         "ORDER BY COALESCE(fecha_utc, '') = '', fecha_utc, hora_utc, id"):
         p, e = normalizar(r["pais"]), normalizar(r["estacion"])
         nuevo_p, nuevo_e = bool(p) and p not in paises, bool(e) and e not in estaciones
         paises.add(p)
@@ -424,12 +464,13 @@ def reporte_estadisticas(con):
     estaciones = _contar(f["estacion"] for f in filas)
     paises = _contar(f["pais"] for f in filas)
     fechas = sorted(f["fecha_utc"] for f in filas if f["fecha_utc"])
+    rango = f"{fechas[0]}  /  {fechas[-1]}" if fechas else "(ninguna escucha tiene fecha)"
     out = ["RESUMEN", "=" * 60,
            f"  Escuchas registradas:  {len(filas):,}",
            f"  Estaciones distintas:  {len(estaciones):,}",
            f"  Países distintos:      {len(paises):,}",
            f"  Días con escuchas:     {len(set(fechas)):,}",
-           f"  Primera / última:      {fechas[0]}  /  {fechas[-1]}", ""]
+           f"  Primera / última:      {rango}", ""]
 
     out += ["POR BANDA", "-" * 60]
     por_banda = [(b, sum(1 for f in filas if f["banda"] == b)) for b in ("MW", "SW", "FM")]

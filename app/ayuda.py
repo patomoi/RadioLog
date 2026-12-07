@@ -85,7 +85,7 @@ Clic en el encabezado de una columna para ordenar; otro clic invierte el orden. 
 • Exportar CSV…: guarda lo que ves en la tabla.
 
 ## La columna Novedad
-★ País, ★ Estación o ★ País y estación marcan la primera vez que registraste cada uno. «Rumanía» y «Rumania» cuentan como lo mismo; «EEUU» y «USA», no.
+★ País, ★ Estación o ★ País y estación marcan la primera vez que registraste cada uno. «Rumanía» y «Rumania» cuentan como lo mismo; «EEUU» y «USA», no. Las escuchas sin fecha se consideran las más recientes, así que no le quitan la marca a las que sí tienen fecha.
 """),
 
     ("Frecuencias y modos digitales", """
@@ -141,8 +141,8 @@ La página Horarios consulta los horarios de radiodifusión en onda corta y medi
 ## Buscar
 • Frecuencia en kHz con una tolerancia (±).
 • «Solo al aire a las» una hora UTC; el botón Ahora pone la hora actual.
-• Texto: estación, idioma, país u objetivo.
-• Los encabezados ordenan la tabla.
+• Texto: estación, idioma, país u objetivo. El país y el idioma se pueden escribir con su nombre («Chile», «español») o con el código de EiBi («CHL», «S»).
+• Los encabezados ordenan la tabla. El orden vale para todos los resultados; la tabla muestra los primeros 1000.
 
 ## Desde el Ingreso
 El botón «Horarios…» del formulario abre esta página con la frecuencia y la hora UTC que estás anotando. Con «Usar en Ingreso» (o doble clic) la estación elegida vuelve al formulario con su frecuencia.
@@ -151,7 +151,7 @@ El botón «Horarios…» del formulario abre esta página con la frecuencia y l
 • Todas las horas son UTC.
 • Los días indicados con letras (Mo-Fr, Sa…) se respetan; los escritos con números, no se usan para filtrar.
 • Las fechas de inicio y término de cada línea no se usan.
-• Los códigos de país e idioma se muestran tal como vienen en el archivo.
+• Los códigos de país e idioma que el programa reconoce se muestran con su nombre; los demás, tal como vienen en el archivo.
 • Para emisiones que cruzan la medianoche, el día indicado se toma como el de inicio.
 """),
 
@@ -172,10 +172,13 @@ En Escuchas, selecciona una fila y pulsa «Informe de recepción…». Elige esp
 ## Importar tu planilla
 Archivo > Importar desde Excel / ODS… (o «Importar planilla» en la barra lateral). Lee las hojas LOG MW, LOG SW BC, LOG SW HAM y LOG FM BC, y las de configuración. Primero muestra una vista previa con las correcciones automáticas y los avisos; solo al confirmar se importa. Antes de importar se crea un respaldo. Puedes importar la misma planilla varias veces: lo que ya existe se omite.
 
+Ojo: una escucha se reconoce por fecha, hora, banda, frecuencia y estación. Si editaste una de ellas en RadioLog (por ejemplo, corregiste la estación) y vuelves a importar la planilla original, esa escucha aparecerá otra vez como nueva.
+
 ## Exportar
 • Escuchas > Exportar CSV…: lo que ves en la tabla.
 • Archivo > Exportar todas las escuchas a CSV…: todo el registro.
 • Los CSV usan «;» como separador, coma decimal y UTF-8: se abren bien con doble clic en Excel o LibreOffice en español.
+• Los textos que empiezan con =, +, - o @ llevan un apóstrofo delante para que Excel no los trate como fórmulas.
 
 ## Respaldar
 Archivo > Respaldar base de datos… crea una copia con fecha en la carpeta respaldos/. Para restaurar, cierra RadioLog y reemplaza radiolog.db por la copia.
@@ -215,6 +218,15 @@ Cierra RadioLog, mueve radiolog.db a otra carpeta y vuelve a abrir: se crea una 
 """),
 
     ("Novedades por versión", """
+## 1.3
+• La lógica y la base de datos pasaron a app/nucleo.py, sin tkinter: la importación desde la terminal ya no necesita Tk.
+• Las frecuencias con decimales (por ejemplo 11765.25) ya no se acortan al mostrarlas ni al editarlas.
+• Horarios: el país y el idioma se muestran con su nombre y se pueden buscar por nombre o por código; el orden por columna vale para todos los resultados.
+• Las escuchas sin fecha ya no le quitan la marca ★ a las que sí tienen fecha.
+• «Marcar QSL recibida» en FM solo anota la fecha, sin tocar el campo RDS.
+• Los CSV protegen los textos que Excel podría tomar por fórmulas.
+• Las estadísticas no fallan si ninguna escucha tiene fecha.
+
 ## 1.2
 • Parámetros por modo digital en Frecuencias (TG, CC y slot en DMR), definibles para cualquier modo.
 • Guía de uso y «Acerca de».
