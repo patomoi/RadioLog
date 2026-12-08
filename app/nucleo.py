@@ -128,7 +128,9 @@ CREATE TABLE IF NOT EXISTS horarios (
     inicio   INTEGER NOT NULL,
     fin      INTEGER NOT NULL,
     dias     TEXT, itu TEXT, estacion TEXT, idioma TEXT, objetivo TEXT,
-    notas    TEXT, persist TEXT, desde TEXT, hasta TEXT
+    notas    TEXT, persist TEXT, desde TEXT, hasta TEXT,
+    modo TEXT, sitio TEXT, potencia TEXT, azimut TEXT, fuente TEXT,
+    buscar   TEXT      -- texto ya normalizado, para buscar rápido
 );
 CREATE INDEX IF NOT EXISTS idx_horarios_khz ON horarios (khz);
 """
@@ -359,6 +361,10 @@ class BaseDatos:
             columnas = {r[1] for r in self.con.execute(f"PRAGMA table_info({tabla})")}
             if "parametros" not in columnas:
                 self.con.execute(f"ALTER TABLE {tabla} ADD COLUMN parametros TEXT")
+        columnas = {r[1] for r in self.con.execute("PRAGMA table_info(horarios)")}
+        for nueva in ("modo", "sitio", "potencia", "azimut", "fuente", "buscar"):
+            if nueva not in columnas:
+                self.con.execute(f"ALTER TABLE horarios ADD COLUMN {nueva} TEXT")
 
     def cerrar(self):
         self.con.close()

@@ -131,7 +131,7 @@ Banda, Zona, RDS/QSL y Verificada no son catálogos: el programa depende de sus 
 """),
 
     ("Horarios de emisoras (EiBi)", """
-La página Horarios consulta los horarios de radiodifusión en onda corta y media de EiBi (www.eibispace.de). La app no descarga nada sola: tú bajas el archivo y lo importas.
+La página Horarios consulta los horarios de radiodifusión en onda corta y media de EiBi (www.eibispace.de). También acepta el CSV de swskeds (el formato se reconoce solo). La app no descarga nada sola: tú bajas el archivo y lo importas.
 
 ## Cómo cargarlos
 1. En www.eibispace.de baja el CSV de la temporada (por ejemplo sked-b26.csv).
@@ -218,6 +218,13 @@ Cierra RadioLog, mueve radiolog.db a otra carpeta y vuelve a abrir: se crea una 
 """),
 
     ("Novedades por versión", """
+## 1.4
+• Horarios: ahora también se importa el CSV de swskeds. El formato (EiBi o swskeds) se reconoce solo por el encabezado.
+• En swskeds la frecuencia viene en Hz y se convierte a kHz; los días vienen como «.mtwtf.» y se muestran como Mo-Fr, Sa, etc.
+• Horarios muestra sitio de transmisión, potencia (kW) y fuente (EiBi, Aoki, HFCC…) cuando el archivo los trae, y un filtro «Fuente» para ver una sola (el archivo fusionado repite emisiones que aparecen en varias fuentes).
+• Los países e idiomas en inglés de swskeds se muestran en español y se pueden buscar con ambos nombres.
+• La búsqueda por texto en Horarios es más rápida: el texto se prepara al importar (vuelve a importar tu CSV para aprovecharlo).
+
 ## 1.3.1
 • La importación desde la terminal ahora sí funciona sin Tk instalado.
 • El filtro «Hasta» del historial ya no incluye las escuchas sin fecha.

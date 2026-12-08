@@ -1448,7 +1448,8 @@ class PaginaHorarios(ttk.Frame):
 
     COLUMNAS = (("khz", "kHz", 75), ("hora", "Hora UTC", 95), ("dias", "Días", 75), ("itu", "País", 120),
                 ("estacion", "Estación", 240), ("idioma", "Idioma", 80), ("objetivo", "Objetivo", 70),
-                ("notas", "Notas", 170))
+                ("notas", "Notas", 170), ("sitio", "Sitio TX", 140), ("potencia", "kW", 50),
+                ("fuente", "Fuente", 60))
     LIMITE = 1000
 
     def __init__(self, padre, db):
@@ -1459,7 +1460,7 @@ class PaginaHorarios(ttk.Frame):
         self.fecha_utc = None      # None = usar la fecha UTC de hoy al buscar
         self._pendiente = None
         self.v = {"frec": tk.StringVar(), "tol": tk.StringVar(value="1"),
-                  "hora": tk.StringVar(), "texto": tk.StringVar()}
+                  "hora": tk.StringVar(), "texto": tk.StringVar(), "fuente": tk.StringVar(value=TODOS)}
         self.var_hora = tk.BooleanVar(value=False)
         self._construir()
         self.refrescar()
@@ -1469,7 +1470,7 @@ class PaginaHorarios(ttk.Frame):
         arriba.pack(fill="x")
         self.lbl_origen = ttk.Label(arriba, text="", style="Conv.TLabel")
         self.lbl_origen.pack(side="left")
-        ttk.Button(arriba, text="Importar CSV de EiBi…", command=self.importar).pack(side="right")
+        ttk.Button(arriba, text="Importar CSV de horarios…", command=self.importar).pack(side="right")
 
         marco = ttk.LabelFrame(self, text="Buscar", padding=8)
         marco.pack(fill="x", pady=(8, 0))
@@ -1493,6 +1494,10 @@ class PaginaHorarios(ttk.Frame):
         acciones = ttk.Frame(self)
         acciones.pack(fill="x", pady=8)
         ttk.Button(acciones, text="Usar en Ingreso", command=self.usar).pack(side="left")
+        ttk.Label(acciones, text="Fuente:").pack(side="left", padx=(16, 4))
+        self.cb_fuente = ttk.Combobox(acciones, textvariable=self.v["fuente"], state="readonly",
+                                      width=8, values=[TODOS])
+        self.cb_fuente.pack(side="left")
         self.lbl_contador = ttk.Label(acciones, text="")
         self.lbl_contador.pack(side="right")
 
@@ -1539,18 +1544,19 @@ class PaginaHorarios(ttk.Frame):
         for var in self.v.values():
             var.set("")
         self.v["tol"].set("1")
+        self.v["fuente"].set(TODOS)
         self.var_hora.set(False)
         self.fecha_utc = None
         self.refrescar()
 
     def importar(self):
         ruta = filedialog.askopenfilename(
-            parent=self, title="Importar horarios de EiBi",
-            filetypes=[("CSV de EiBi", "*.csv"), ("Todos los archivos", "*.*")])
+            parent=self, title="Importar horarios (EiBi o swskeds)",
+            filetypes=[("CSV de horarios", "*.csv"), ("Todos los archivos", "*.*")])
         if not ruta:
             return
         try:
-            n, descartadas = herramientas.importar_eibi(self.db.con, ruta)
+            n, descartadas = herramientas.importar_horarios(self.db.con, ruta)
         except (ValueError, OSError) as e:
             messagebox.showerror("No se pudo importar", str(e), parent=self)
             return
@@ -1562,7 +1568,7 @@ class PaginaHorarios(ttk.Frame):
         n, origen = herramientas.resumen_horarios(self.db.con)
         self.lbl_origen.config(text=(
             f"{n:,} líneas  ·  {origen}" if n else
-            "Sin horarios. Baja el CSV de EiBi (www.eibispace.de, p. ej. sked-b26.csv) e impórtalo."))
+            "Sin horarios. Importa un CSV de EiBi (www.eibispace.de) o de swskeds."))
         avisos, khz, tol, minuto, dia = [], None, 1.0, None, None
         txt = self.v["frec"].get().strip()
         if txt:
@@ -1585,13 +1591,14 @@ class PaginaHorarios(ttk.Frame):
         # Se trae todo lo que coincide, se ordena y recién después se recorta a LIMITE:
         # así el orden por columna vale para todos los resultados y no solo para los primeros.
         filas = herramientas.buscar_horarios(self.db.con, khz, tol, minuto, dia,
-                                             self.v["texto"].get(), None)
+                                             self.v["texto"].get(), None, self._fuente())
         registros = []
         for r in filas:
             valores = (fmt_num(r["khz"]),
                        f"{herramientas.fmt_hhmm(r['inicio'])}-{herramientas.fmt_hhmm(r['fin'])}",
                        _t(r["dias"]), herramientas.pais_itu(r["itu"]), _t(r["estacion"]),
-                       herramientas.idioma_eibi(r["idioma"]), _t(r["objetivo"]), _t(r["notas"]))
+                       herramientas.idioma_eibi(r["idioma"]), _t(r["objetivo"]), _t(r["notas"]),
+                       _t(r["sitio"]), _t(r["potencia"]), _t(r["fuente"]))
             registros.append((r, valores))
         if self.orden_col is not None:
             i = [c[0] for c in self.COLUMNAS].index(self.orden_col)
@@ -1616,6 +1623,12 @@ class PaginaHorarios(ttk.Frame):
         self.orden_desc = (not self.orden_desc) if self.orden_col == clave else False
         self.orden_col = clave
         self.refrescar()
+
+    def _fuente(self):
+        """Fuente elegida en el filtro (None = todas); de paso actualiza la lista de fuentes."""
+        self.cb_fuente["values"] = [TODOS] + self.db.distintos("horarios", "fuente")
+        f = self.v["fuente"].get()
+        return None if f in ("", TODOS) else f
 
     def usar(self):
         sel = self.tree.selection()
@@ -1981,7 +1994,7 @@ class App(tk.Tk):
         datos = tk.Menu(barra, tearoff=0)
         datos.add_command(label="Administrar catálogos…", command=self.administrar_catalogos)
         datos.add_command(label="Mis datos para informes…", command=self.mis_datos)
-        datos.add_command(label="Importar horarios de EiBi…", command=self.importar_horarios)
+        datos.add_command(label="Importar horarios (EiBi / swskeds)…", command=self.importar_horarios)
         barra.add_cascade(label="Datos", menu=datos)
         ayuda_menu = tk.Menu(barra, tearoff=0)
         ayuda_menu.add_command(label="Guía de uso   (F1)", command=lambda: self.mostrar_pagina("guia"))
