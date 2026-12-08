@@ -110,14 +110,14 @@ class PruebasBaseDatos(unittest.TestCase):
         self.db = n.BaseDatos(":memory:")
 
     def test_catalogos_de_fabrica(self):
-        self.assertIn("PL-660", self.db.nombres("radios"))
+        self.assertIn("SDR", self.db.nombres("radios"))
         self.assertEqual(self.db.parametros_modo("DMR"), ["TG", "CC", "Slot"])
         self.assertEqual(self.db.parametros_modo("FM"), [])
 
     def test_renombrar_y_duplicados(self):
         self.db.agregar_nombre("radios", "Nuevo")
         with self.assertRaises(ValueError):
-            self.db.renombrar_nombre("radios", "Nuevo", "PL-660")
+            self.db.renombrar_nombre("radios", "Nuevo", "SDR")
         self.db.renombrar_nombre("radios", "Nuevo", "Otro")
         self.assertIn("Otro", self.db.nombres("radios"))
 

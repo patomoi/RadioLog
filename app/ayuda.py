@@ -19,7 +19,7 @@ RadioLog guarda tus escuchas de radio (onda media, onda corta y FM) y un directo
 • Frecuencias: tu directorio VHF/UHF (servicios, tonos, modos digitales).
 • Horarios: qué emisoras de onda corta y media están al aire, según EiBi.
 • Estadísticas: un resumen de lo que has escuchado.
-• Catálogos e Importar planilla: administración de listas y carga desde Excel/ODS.
+• Catálogos: administración de las listas desplegables.
 
 ## Un día normal
 1. Entra a Ingreso, escribe la frecuencia y la estación, y pulsa Guardar (o Ctrl+S).
@@ -28,7 +28,7 @@ RadioLog guarda tus escuchas de radio (onda media, onda corta y FM) y un directo
 
 ## Dónde están tus datos
 • radiolog.db: la base de datos. Cópiala para llevar tu registro a otro equipo.
-• respaldos/: copias de seguridad que crea Archivo > Respaldar base de datos y la importación.
+• respaldos/: copias de seguridad: las que creas con Archivo > Respaldar base de datos y una automática semanal que se crea al cerrar el programa.
 • radiolog_error.log: solo aparece si el programa tuvo un error inesperado.
 """),
 
@@ -168,11 +168,9 @@ En Escuchas, selecciona una fila y pulsa «Informe de recepción…». Elige esp
 • El Inicio muestra cuántos informes siguen sin respuesta, y el filtro QSL del historial los lista.
 """),
 
-    ("Importar, exportar y respaldar", """
-## Importar tu planilla
-Archivo > Importar desde Excel / ODS… (o «Importar planilla» en la barra lateral). Lee las hojas LOG MW, LOG SW BC, LOG SW HAM y LOG FM BC, y las de configuración. Primero muestra una vista previa con las correcciones automáticas y los avisos; solo al confirmar se importa. Antes de importar se crea un respaldo. Puedes importar la misma planilla varias veces: lo que ya existe se omite.
-
-Ojo: una escucha se reconoce por fecha, hora, banda, frecuencia y estación. Si editaste una de ellas en RadioLog (por ejemplo, corregiste la estación) y vuelves a importar la planilla original, esa escucha aparecerá otra vez como nueva.
+    ("Exportar y respaldar", """
+## Importar una planilla (solo por terminal)
+RadioLog ya no ofrece la importación en la ventana: sirvió para traspasar un libro con un formato fijo (hojas LOG MW, LOG SW BC, LOG SW HAM y LOG FM BC). Si tienes ese formato, desde la carpeta principal: python3 -m app.importador archivo.ods muestra una vista previa, y con --aplicar importa de verdad (se crea un respaldo antes). Los .xlsx necesitan la biblioteca openpyxl (pip install openpyxl); los .ods no.
 
 ## Exportar
 • Escuchas > Exportar CSV…: lo que ves en la tabla.
@@ -181,7 +179,7 @@ Ojo: una escucha se reconoce por fecha, hora, banda, frecuencia y estación. Si 
 • Los textos que empiezan con =, +, - o @ llevan un apóstrofo delante para que Excel no los trate como fórmulas.
 
 ## Respaldar
-Archivo > Respaldar base de datos… crea una copia con fecha en la carpeta respaldos/. Para restaurar, cierra RadioLog y reemplaza radiolog.db por la copia.
+Archivo > Respaldar base de datos… crea una copia con fecha en la carpeta respaldos/. Para restaurar, cierra RadioLog y reemplaza radiolog.db por la copia. Además, al cerrar RadioLog se crea solo un respaldo automático (como máximo uno por semana; se conservan los 10 últimos, con el prefijo radiolog_auto_ en la carpeta respaldos/).
 """),
 
     ("Estadísticas", """
@@ -207,9 +205,6 @@ El lanzador no tiene consola. Si hubo un error, se muestra en una ventana y qued
 ## Un botón no hace nada
 Los errores dentro de la aplicación se muestran en una ventana y se guardan en radiolog_error.log. Si se repite, envía ese archivo.
 
-## Importar un .xlsx falla
-Hace falta la biblioteca openpyxl (pip install openpyxl). Los .ods no la necesitan.
-
 ## La hora local está mal
 RadioLog usa la hora y la zona horaria del sistema operativo. Revísalas allí.
 
@@ -218,6 +213,12 @@ Cierra RadioLog, mueve radiolog.db a otra carpeta y vuelve a abrir: se crea una 
 """),
 
     ("Novedades por versión", """
+## 1.5
+• La importación desde Excel / ODS ya no está en la ventana: un usuario nuevo empieza con la base vacía. El importador sigue disponible por terminal (python3 -m app.importador).
+• Los catálogos iniciales (receptores, antenas y servicios VHF) son neutros; tus listas actuales no cambian.
+• Respaldo automático al cerrar el programa (como máximo uno por semana; se conservan los 10 últimos).
+• La base guarda la versión de su estructura: una base creada por una versión más nueva ya no se abre con una más antigua.
+
 ## 1.4
 • Horarios: ahora también se importa el CSV de swskeds. El formato (EiBi o swskeds) se reconoce solo por el encabezado.
 • En swskeds la frecuencia viene en Hz y se convierte a kHz; los días vienen como «.mtwtf.» y se muestran como Mo-Fr, Sa, etc.

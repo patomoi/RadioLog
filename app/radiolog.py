@@ -1837,58 +1837,6 @@ class DialogoAcerca(tk.Toplevel):
         self.destroy()
 
 
-# ── Ventana de vista previa de la importación ────────────────────────────
-
-class VentanaImportacion(tk.Toplevel):
-    """Muestra el informe de una importación simulada y deja confirmar o cancelar."""
-
-    def __init__(self, padre, ruta, informe, al_confirmar):
-        super().__init__(padre)
-        p = padre.paleta
-        self.al_confirmar = al_confirmar
-        self.title("Importar desde hoja de cálculo")
-        self.geometry("780x580")
-        self.configure(background=p["fondo"])
-        self.transient(padre)
-
-        ttk.Label(self, text=f"Archivo: {Path(ruta).name}   ·   Vista previa (aún no se guardó nada)",
-                  padding=(10, 8)).pack(anchor="w")
-        marco = ttk.Frame(self)
-        marco.pack(fill="both", expand=True, padx=10)
-        txt = tk.Text(marco, wrap="word", font="TkFixedFont", background=p["campo"], foreground=p["texto"],
-                      insertbackground=p["texto"], relief="flat", highlightthickness=1,
-                      highlightbackground=p["borde"])
-        sb = ttk.Scrollbar(marco, orient="vertical", command=txt.yview)
-        txt.configure(yscrollcommand=sb.set)
-        txt.pack(side="left", fill="both", expand=True)
-        sb.pack(side="right", fill="y")
-        txt.insert("1.0", informe.texto())
-        txt.configure(state="disabled")
-
-        botones = ttk.Frame(self, padding=10)
-        botones.pack(fill="x")
-        self.btn = ttk.Button(botones, text="Importar ahora", command=self._confirmar)
-        self.btn.pack(side="right")
-        ttk.Button(botones, text="Cancelar", command=self.destroy).pack(side="right", padx=8)
-        if not informe.hay_algo():
-            self.btn.state(["disabled"])
-        try:
-            self.wait_visibility()
-            self.grab_set()
-        except tk.TclError:
-            pass
-
-    def _confirmar(self):
-        self.btn.state(["disabled"])
-        try:
-            self.al_confirmar()
-        except Exception as e:  # mostramos el problema en vez de cerrar en silencio
-            messagebox.showerror("No se pudo importar", str(e), parent=self)
-            self.btn.state(["!disabled"])
-            return
-        self.destroy()
-
-
 # ── Inicio / panel de navegación ─────────────────────────────────────────
 
 class PaginaInicio(ttk.Frame):
@@ -1985,7 +1933,6 @@ class App(tk.Tk):
         barra = tk.Menu(self)
         self.config(menu=barra)
         archivo = tk.Menu(barra, tearoff=0)
-        archivo.add_command(label="Importar desde Excel / ODS…", command=self.importar)
         archivo.add_command(label="Exportar todas las escuchas a CSV…", command=self.exportar_todo)
         archivo.add_command(label="Respaldar base de datos…", command=self.respaldar)
         archivo.add_separator()
@@ -2044,10 +1991,6 @@ class App(tk.Tk):
                   padx=17, pady=11, cursor="hand2", bg=p["panel"], fg=p["texto"],
                   activebackground=p["boton"], activeforeground=p["texto"],
                   command=self.administrar_catalogos).pack(fill="x", padx=9, pady=2)
-        tk.Button(self.sidebar, text="⇧   Importar planilla", anchor="w", relief="flat", bd=0,
-                  padx=17, pady=11, cursor="hand2", bg=p["panel"], fg=p["texto"],
-                  activebackground=p["boton"], activeforeground=p["texto"],
-                  command=self.importar).pack(fill="x", padx=9, pady=2)
         self.contenido = tk.Frame(cuerpo, bg=p["fondo"])
         self.contenido.pack(side="left", fill="both", expand=True)
         self.encabezado = tk.Frame(self.contenido, bg=p["fondo"])
@@ -2176,33 +2119,16 @@ class App(tk.Tk):
             if hasattr(pagina, "refrescar"):
                 pagina.refrescar()
 
-    def importar(self):
-        ruta = filedialog.askopenfilename(
-            parent=self, title="Importar desde Excel / ODS",
-            filetypes=[("Hojas de cálculo", "*.ods *.xlsx"), ("Todos los archivos", "*.*")],
-        )
-        if not ruta:
-            return
-        try:
-            from .importador import importar_archivo
-            informe = importar_archivo(ruta, self.db, aplicar=False)
-        except Exception as e:
-            messagebox.showerror("No se pudo leer el archivo", str(e), parent=self)
-            return
-        VentanaImportacion(self, ruta, informe, lambda: self._aplicar_importacion(ruta))
-
-    def _aplicar_importacion(self, ruta):
-        from .importador import importar_archivo
-        informe = importar_archivo(ruta, self.db, aplicar=True)
-        self._refrescar_catalogos()
-        messagebox.showinfo("Importación terminada", informe.resumen(), parent=self)
-
     def _guardar_actual(self, _evento=None):
         pagina = self.paginas.get(self.pagina_actual)
         if isinstance(pagina, PestanaCRUD):
             pagina.guardar()
 
     def _cerrar(self):
+        try:
+            self.db.respaldar_auto()      # un respaldo semanal; si falla, no impide cerrar
+        except (OSError, sqlite3.Error):
+            pass
         self.db.cerrar()
         self.destroy()
 

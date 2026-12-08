@@ -21,7 +21,6 @@ sin dependencias externas para el uso normal.
 - **Informes de recepción** en español e inglés, listos para copiar y enviar a la emisora, y **seguimiento de QSL**.
 - **Estadísticas** en texto: por banda, mes, hora UTC, países y estaciones más escuchados.
 - **Exportación a CHIRP** de las frecuencias FM, NFM y AM del directorio.
-- **Importación** desde planillas Excel / ODS, con vista previa y respaldo automático antes de importar.
 - **Catálogos** editables para todos los desplegables, y guía de uso dentro del programa (tecla F1).
 
 ## Requisitos
@@ -58,7 +57,7 @@ app/
   nucleo.py           constantes, validaciones y base de datos (sin tkinter)
   radiolog.py         la interfaz
   herramientas.py     horarios EiBi, informes, exportaciones y estadísticas (sin tkinter)
-  importador.py       importación desde Excel / ODS
+  importador.py       importación por terminal desde Excel / ODS (opcional)
   ayuda.py            texto de la guía de uso
 ```
 
@@ -81,20 +80,21 @@ RadioLog no descarga nada por su cuenta.
 
 Todas las horas son UTC.
 
-## Importar una planilla
+## Importar una planilla (herramienta de terminal)
 
-Desde la ventana: **Archivo > Importar desde Excel / ODS…** (primero muestra una vista previa).
-
-Desde la terminal, en la carpeta principal:
+RadioLog no ofrece importación en la ventana: un usuario nuevo empieza con la base vacía. El módulo
+`app/importador.py` se escribió para traspasar un libro con un formato fijo y queda como herramienta
+de terminal. Espera hojas llamadas `LOG MW`, `LOG SW BC`, `LOG SW HAM` y `LOG FM BC`, con los
+encabezados en la primera fila (Fecha, Hora local, Frec kHz o MHz, Estación, País, Idioma, SINPO…).
+Desde la carpeta principal:
 
 ```
 python3 -m app.importador RadioLog_2026.ods             # solo vista previa
-python3 -m app.importador RadioLog_2026.ods --aplicar   # importa de verdad
+python3 -m app.importador RadioLog_2026.ods --aplicar   # importa de verdad (con respaldo previo)
 ```
 
 En Windows, usa `python` en vez de `python3`. Se puede importar la misma planilla varias veces: lo que
-ya existe se omite. Una escucha se reconoce por fecha, hora, banda, frecuencia y estación, así que si
-editas una en RadioLog y reimportas la planilla original, aparecerá otra vez como nueva.
+ya existe se omite.
 
 ## Créditos
 

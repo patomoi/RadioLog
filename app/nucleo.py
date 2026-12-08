@@ -9,6 +9,7 @@ herramientas y las pruebas aunque el equipo no tenga Tk instalado.
 import json
 import re
 import sqlite3
+import time
 import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
@@ -47,13 +48,15 @@ MODOS_VHF = ("FM", "NFM", "AM", "DMR", "P25", "Digital")
 # Cuadros de parámetros que aparecen al elegir un modo en Frecuencias (se editan en Catálogos)
 PARAMETROS_MODO = {"DMR": "TG, CC, Slot", "P25": "NAC, TG"}
 SERVICIOS_VHF = (
-    "Bomberos", "Ambulancia / SAMU", "Carabineros", "PDI", "Marina",
+    "Bomberos", "Ambulancia / Emergencias", "Policía", "Marina",
     "Aeronáutico", "Radioaficionados", "Seguridad", "Municipal", "Otro",
 )
 TIPOS_VHF = ("Repetidor", "Simplex", "Dúplex", "Trunking")
 
-RADIOS_INICIALES = ("PL-660", "PL-330", "MiniATS", "ATS20", "RTL-SDR", "SDRPlay", "UVK5")
-ANTENAS_INICIALES = ("MLA-30", "Telescópica", "Hilo largo", "YouLoop", "V Externa", "V ⅝ Dual", "Dipolo")
+RADIOS_INICIALES = ("Receptor portátil", "Receptor de sobremesa", "SDR", "Transceptor")
+ANTENAS_INICIALES = ("Telescópica", "Hilo largo", "Dipolo", "Loop", "Vertical", "Activa")
+
+VERSION_ESQUEMA = 4   # sube este número cuando cambie la estructura de la base
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS escuchas (
@@ -328,6 +331,12 @@ class BaseDatos:
         self.ruta = ruta
         self.con = sqlite3.connect(ruta)
         self.con.row_factory = sqlite3.Row
+        version = self.con.execute("PRAGMA user_version").fetchone()[0]
+        if version > VERSION_ESQUEMA:
+            self.con.close()
+            raise RuntimeError("Esta base de datos fue creada con una versión más nueva de RadioLog "
+                               f"(estructura {version}; este programa conoce hasta la {VERSION_ESQUEMA}). "
+                               "Actualiza RadioLog antes de abrirla.")
         self.con.executescript(ESQUEMA)
         self._migrar()
         self._sembrar("radios", RADIOS_INICIALES)
@@ -365,20 +374,36 @@ class BaseDatos:
         for nueva in ("modo", "sitio", "potencia", "azimut", "fuente", "buscar"):
             if nueva not in columnas:
                 self.con.execute(f"ALTER TABLE horarios ADD COLUMN {nueva} TEXT")
+        self.con.execute(f"PRAGMA user_version = {VERSION_ESQUEMA}")
 
     def cerrar(self):
         self.con.close()
 
-    def respaldar(self):
+    def respaldar(self, prefijo="radiolog_respaldo"):
         """Copia la base completa a la carpeta respaldos/ y devuelve la ruta."""
         carpeta = Path(self.ruta).parent / "respaldos"
         carpeta.mkdir(exist_ok=True)
-        ruta = carpeta / f"radiolog_respaldo_{datetime.now():%Y%m%d_%H%M%S}.db"
+        ruta = carpeta / f"{prefijo}_{datetime.now():%Y%m%d_%H%M%S}.db"
         destino = sqlite3.connect(ruta)
         try:
             self.con.backup(destino)
         finally:
             destino.close()
+        return ruta
+
+    def respaldar_auto(self, cada_dias=7, conservar=10):
+        """Respaldo automático (al cerrar el programa): crea uno nuevo si el último automático
+        tiene más de `cada_dias` días o no hay ninguno, y conserva solo los `conservar` más
+        recientes. No toca los respaldos manuales. Devuelve la ruta creada o None."""
+        if str(self.ruta) == ":memory:" or not (self.contar("escuchas") or self.contar("frecuencias_vhf")):
+            return None
+        carpeta = Path(self.ruta).parent / "respaldos"
+        previos = sorted(carpeta.glob("radiolog_auto_*.db")) if carpeta.exists() else []
+        if previos and time.time() - previos[-1].stat().st_mtime < cada_dias * 86400:
+            return None
+        ruta = self.respaldar("radiolog_auto")
+        for vieja in sorted(carpeta.glob("radiolog_auto_*.db"))[:-conservar]:
+            vieja.unlink()
         return ruta
 
     def parametros_modo(self, modo):
