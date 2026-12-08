@@ -148,7 +148,11 @@ class PruebasHorarios(unittest.TestCase):
         self.assertFalse(h.en_ventana(1380, 60, 600))
 
     def test_horas_eibi(self):
+        self.assertEqual(h.minutos("2359"), 1439)
         self.assertEqual(h.minutos("2400"), 1440)
+        for hora in ("0060", "1265", "2401", "2500", "12:30", "abc"):
+            with self.subTest(hora=hora), self.assertRaises(ValueError):
+                h.minutos(hora)
         self.assertEqual(h.fmt_hhmm(1440), "2400")
         self.assertEqual(h.fmt_hhmm(65), "0105")
 
@@ -162,13 +166,16 @@ class PruebasHorarios(unittest.TestCase):
         contenido = ("kHz:75;Time(UTC);Days;ITU;Station;Lng;Target;Remarks;P;Start;Stop\n"
                      "6150;0000-0100;;CHL;Radio Test;S;SAm;;;;\n"
                      "9600;2300-0100;Mo-Fr;D;DW;G;Eu;;;;\n"
+                     "7000;0060-0100;;CHL;Hora inválida;S;SAm;;;;\n"
+                     "7100;1200-1265;;CHL;Otra hora inválida;S;SAm;;;;\n"
+                     "7200;2300-2400;;USA;Fin de día válido;E;NA;;;;\n"
                      "linea;rota\n")
         with tempfile.TemporaryDirectory() as t:
             ruta = Path(t) / "sked.csv"
             ruta.write_text(contenido, encoding="utf-8")
-            self.assertEqual(h.importar_eibi(db.con, ruta), (2, 0))
+            self.assertEqual(h.importar_eibi(db.con, ruta), (3, 2))
         con = db.con
-        self.assertEqual(h.resumen_horarios(con)[0], 2)
+        self.assertEqual(h.resumen_horarios(con)[0], 3)
         # texto por nombre de país y de idioma
         self.assertEqual(len(h.buscar_horarios(con, texto="chile")), 1)
         self.assertEqual(len(h.buscar_horarios(con, texto="español")), 1)
@@ -301,6 +308,8 @@ class PruebasImportador(unittest.TestCase):
     def test_limpieza_de_valores(self):
         self.assertEqual(imp._frecuencia(875, "FM"), (87500.0, True))     # 875 -> 87.5 MHz
         self.assertEqual(imp._frecuencia(6150.0, "SW"), (6150.0, False))
+        self.assertEqual(imp._frecuencia(11765.25, "SW"), (11765.25, False))
+        self.assertEqual(imp._frecuencia(15428.125, "SW"), (15428.125, False))
         with self.assertRaises(ValueError):
             imp._frecuencia(None, "MW")
         self.assertEqual(imp._hora(2300), "23:00")
@@ -337,6 +346,53 @@ class PruebasImportador(unittest.TestCase):
                 self.assertEqual(len(otra.registros), 0)
                 self.assertEqual(otra.hojas["LOG SW BC"]["repetidas"], 1)
                 self.assertEqual(db.contar("escuchas"), 1)
+            finally:
+                db.cerrar()
+
+    def test_duplicados_dentro_de_la_misma_planilla(self):
+        fila = ("<table:table-row>\n"
+                " <table:table-cell office:value-type=\"date\" office:date-value=\"2026-01-05\"/>\n"
+                " <table:table-cell office:value-type=\"string\"><text:p>23:05</text:p></table:table-cell>\n"
+                " <table:table-cell office:value-type=\"float\" office:value=\"6150\"/>\n"
+                " <table:table-cell office:value-type=\"string\"><text:p>Radio Test</text:p></table:table-cell>\n"
+                "</table:table-row>\n")
+        contenido = self.CONTENIDO.replace("</table:table></office:spreadsheet>",
+                                           fila + "</table:table></office:spreadsheet>")
+        with tempfile.TemporaryDirectory() as t:
+            ods = Path(t) / "duplicados.ods"
+            with zipfile.ZipFile(ods, "w") as z:
+                z.writestr("content.xml", contenido)
+            db = n.BaseDatos(Path(t) / "prueba.db")
+            try:
+                informe = imp.importar_archivo(ods, db, aplicar=False)
+                self.assertEqual(len(informe.registros), 1)
+                self.assertEqual(informe.hojas["LOG SW BC"]["repetidas"], 1)
+            finally:
+                db.cerrar()
+
+    def test_importacion_completa_se_revierte_si_falla_un_catalogo(self):
+        contenido = self.CONTENIDO.replace(
+            "</table:table-cell>\n</table:table-row>\n</table:table></office:spreadsheet>",
+            "</table:table-cell>\n"
+            " <table:table-cell office:value-type=\"string\"><text:p>Falla</text:p></table:table-cell>\n"
+            "</table:table-row>\n</table:table></office:spreadsheet>", 1)
+        contenido = contenido.replace(
+            "<text:p>Estación</text:p></table:table-cell>",
+            "<text:p>Estación</text:p></table:table-cell>\n"
+            " <table:table-cell office:value-type=\"string\"><text:p>Radio</text:p></table:table-cell>", 1)
+        with tempfile.TemporaryDirectory() as t:
+            ods = Path(t) / "fallo.ods"
+            with zipfile.ZipFile(ods, "w") as z:
+                z.writestr("content.xml", contenido)
+            db = n.BaseDatos(Path(t) / "prueba.db")
+            try:
+                db.con.execute("CREATE TRIGGER falla_radio BEFORE INSERT ON radios "
+                               "WHEN NEW.nombre = 'Falla' BEGIN SELECT RAISE(ABORT, 'fallo de prueba'); END")
+                db.con.commit()
+                with self.assertRaises(Exception):
+                    imp.importar_archivo(ods, db, aplicar=True)
+                self.assertEqual(db.contar("escuchas"), 0)
+                self.assertNotIn("Falla", db.nombres("radios"))
             finally:
                 db.cerrar()
 

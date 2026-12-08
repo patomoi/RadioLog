@@ -78,8 +78,15 @@ def idioma_eibi(codigo):
 
 
 def minutos(hhmm):
-    """'2359' -> 1439 ; '2400' -> 1440."""
-    return int(hhmm[:2]) * 60 + int(hhmm[2:4])
+    """Convierte HHMM a minutos desde medianoche; admite 2400 como fin del día."""
+    if not isinstance(hhmm, str) or not re.fullmatch(r"\d{4}", hhmm):
+        raise ValueError(f"Hora EiBi inválida: {hhmm!r}")
+    hora, minuto = int(hhmm[:2]), int(hhmm[2:])
+    if hhmm == "2400":
+        return 1440
+    if hora > 23 or minuto > 59:
+        raise ValueError(f"Hora EiBi inválida: {hhmm!r}")
+    return hora * 60 + minuto
 
 
 def fmt_hhmm(m):
@@ -144,8 +151,13 @@ def importar_eibi(con, ruta):
         if len(campos) < 8 or not m:
             descartadas += 1
             continue
-        inicio, fin = minutos(m.group(1)), minutos(m.group(2))
-        if inicio > 1440 or fin > 1440:
+        try:
+            inicio, fin = minutos(m.group(1)), minutos(m.group(2))
+        except ValueError:
+            descartadas += 1
+            continue
+        # 2400 solo tiene sentido como límite final, no como inicio de emisión.
+        if inicio >= 1440 or fin > 1440:
             descartadas += 1
             continue
         campos += [""] * (11 - len(campos))

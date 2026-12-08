@@ -204,7 +204,7 @@ def _frecuencia(v, banda):
     if corregida:
         x /= 10
     try:
-        return a_khz(f"{x:g}", banda), corregida
+        return a_khz(str(x), banda), corregida
     except ValueError:
         raise ValueError(f"frecuencia fuera de rango para {banda}: {v!r}") from None
 
@@ -463,6 +463,8 @@ def importar_archivo(ruta, db, aplicar=False):
                     continue
                 st["nuevas"] += 1
                 inf.registros.append(reg)
+                # También evita duplicados que aparezcan más adelante en esta misma planilla.
+                previas.add(llave)
                 radios_usados.append(reg["radio"])
                 antenas_usadas.append(reg["antena"])
         elif clave == "log vhf" and filas:
@@ -496,16 +498,32 @@ def importar_archivo(ruta, db, aplicar=False):
             inf.catalogos_nuevos[tabla] = nuevos
 
     if aplicar and inf.hay_algo():
+        # El respaldo se crea antes de iniciar la transacción de escritura.
         inf.respaldo = db.respaldar()
-        db.insertar_muchos("escuchas", inf.registros)
-        db.insertar_muchos("emisoras_locales", inf.emisoras)
-        for r in inf.radios:
-            db.agregar_nombre("radios", r)
-        for a in inf.antenas:
-            db.agregar_nombre("antenas", a)
-        for tabla, nombres in inf.catalogos_nuevos.items():
-            for nombre in nombres:
-                db.agregar_nombre(tabla, nombre)
+
+        def insertar_muchos(con, tabla, filas):
+            if not filas:
+                return
+            columnas = list(filas[0])
+            sql = (f"INSERT INTO {tabla} ({', '.join(columnas)}) "
+                   f"VALUES ({', '.join('?' for _ in columnas)})")
+            con.executemany(sql, [tuple(f[c] for c in columnas) for f in filas])
+
+        # Una sola transacción: si falla cualquier tabla o catálogo, no queda
+        # ninguna parte de la importación aplicada.
+        with db.con:
+            insertar_muchos(db.con, "escuchas", inf.registros)
+            insertar_muchos(db.con, "emisoras_locales", inf.emisoras)
+            for tabla, nombres in (("radios", inf.radios), ("antenas", inf.antenas)):
+                db.con.executemany(
+                    f"INSERT OR IGNORE INTO {tabla} (nombre) VALUES (?)",
+                    [(nombre,) for nombre in nombres],
+                )
+            for tabla, nombres in inf.catalogos_nuevos.items():
+                db.con.executemany(
+                    f"INSERT OR IGNORE INTO {tabla} (nombre) VALUES (?)",
+                    [(nombre,) for nombre in nombres],
+                )
         inf.aplicado = True
     return inf
 
