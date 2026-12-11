@@ -178,6 +178,26 @@ RadioLog ya no ofrece la importación en la ventana: sirvió para traspasar un l
 • Los CSV usan «;» como separador, coma decimal y UTF-8: se abren bien con doble clic en Excel o LibreOffice en español.
 • Los textos que empiezan con =, +, - o @ llevan un apóstrofo delante para que Excel no los trate como fórmulas.
 
+## Importar escuchas desde un CSV
+Archivo > Importar escuchas desde CSV… lee un archivo con el mismo formato que se exporta. Primero muestra una vista previa (cuántas filas son nuevas, cuántas ya existían y cuáles tienen errores) y solo guarda si pulsas «Importar ahora». Antes de guardar se crea un respaldo de la base, y todo se aplica junto o no se aplica nada.
+• Una escucha se considera repetida si ya existe otra con la misma fecha y hora UTC, banda, frecuencia y estación; esas filas se omiten. Importar dos veces el mismo archivo no duplica nada.
+• Las filas con errores se omiten, con su número de fila (la 1 es el encabezado) y el motivo; las demás se importan.
+• Las radios, antenas, idiomas, tipos y modos nuevos que aparezcan se agregan a los catálogos.
+
+## Formato del CSV
+La primera fila es el encabezado y cada fila siguiente es una escucha. Solo «banda» y «frecuencia» son obligatorias; las demás columnas son opcionales y pueden ir en cualquier orden. Al exportar, el archivo usa «;» y coma decimal; al importar también se aceptan «,» y tabulador, y punto o coma decimal.
+• fecha_utc, hora_utc: AAAA-MM-DD y HH:MM. También se aceptan DD/MM/AAAA (con el día primero) y HHMM.
+• fecha_local, hora_local: igual. Si falta la UTC se calcula desde la local, y al revés.
+• banda: MW, SW o FM.
+• frecuencia: número; kHz en MW y SW, MHz en FM. Si el archivo trae la columna «unidad» (kHz o MHz), se respeta.
+• banda_m: 49m, 31m… (solo SW; si falta, se calcula).
+• estacion, pais, idioma, sitio_tx, tipo, modo, radio, antena, notas: texto libre.
+• sinpo: 5 dígitos del 1 al 5 (por ejemplo 45434), o 3 (SIO).
+• sfi, k, a: números (k de 0 a 9).
+• rds (solo FM) y qsl (MW y SW): Sí o No.
+• informe_enviado, qsl_fecha: fechas.
+Las columnas que no son del estándar se ignoran. Lo más simple para partir es exportar un archivo desde RadioLog y usarlo como modelo.
+
 ## Respaldar
 Archivo > Respaldar base de datos… crea una copia con fecha en la carpeta respaldos/. Para restaurar, cierra RadioLog y reemplaza radiolog.db por la copia. Además, al cerrar RadioLog se crea solo un respaldo automático (como máximo uno por semana; se conservan los 10 últimos, con el prefijo radiolog_auto_ en la carpeta respaldos/).
 """),
@@ -213,6 +233,10 @@ Cierra RadioLog, mueve radiolog.db a otra carpeta y vuelve a abrir: se crea una 
 """),
 
     ("Novedades por versión", """
+## 1.6
+• Archivo > Importar escuchas desde CSV…: lee el mismo formato que se exporta, con vista previa, respaldo previo y detección de repetidas. La guía describe el formato columna por columna.
+• Exportar e importar son ahora una ida y vuelta sin pérdida: lo que exportas se puede volver a importar tal cual.
+
 ## 1.5
 • La importación desde Excel / ODS ya no está en la ventana: un usuario nuevo empieza con la base vacía. El importador sigue disponible por terminal (python3 -m app.importador).
 • Los catálogos iniciales (receptores, antenas y servicios VHF) son neutros; tus listas actuales no cambian.

@@ -1569,7 +1569,7 @@ class PaginaHorarios(ttk.Frame):
         self.lbl_origen.config(text=(
             f"{n:,} líneas  ·  {origen}" if n else
             "Sin horarios. Importa un CSV de EiBi (www.eibispace.de) o de swskeds."))
-        avisos, khz, tol, minuto, dia = [], None, 1.0, None, None
+        avisos, khz, tol, minuto, dia = [], None, 5.0, None, None
         txt = self.v["frec"].get().strip()
         if txt:
             try:
@@ -1837,6 +1837,57 @@ class DialogoAcerca(tk.Toplevel):
         self.destroy()
 
 
+# ── Vista previa de la importación de escuchas desde CSV ─────────────────
+
+class VentanaImportacionCSV(tk.Toplevel):
+    """Muestra qué se importaría de un CSV y deja confirmar o cancelar."""
+
+    def __init__(self, padre, informe, al_confirmar):
+        super().__init__(padre)
+        p = padre.paleta
+        self.al_confirmar = al_confirmar
+        self.title("Importar escuchas desde CSV")
+        self.geometry("780x580")
+        self.configure(background=p["fondo"])
+        self.transient(padre)
+
+        ttk.Label(self, text="Vista previa (aún no se guardó nada)", padding=(10, 8)).pack(anchor="w")
+        marco = ttk.Frame(self)
+        marco.pack(fill="both", expand=True, padx=10)
+        txt = tk.Text(marco, wrap="word", font="TkFixedFont", background=p["campo"], foreground=p["texto"],
+                      insertbackground=p["texto"], relief="flat", highlightthickness=1,
+                      highlightbackground=p["borde"])
+        sb = ttk.Scrollbar(marco, orient="vertical", command=txt.yview)
+        txt.configure(yscrollcommand=sb.set)
+        txt.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+        txt.insert("1.0", informe.texto())
+        txt.configure(state="disabled")
+
+        botones = ttk.Frame(self, padding=10)
+        botones.pack(fill="x")
+        self.btn = ttk.Button(botones, text="Importar ahora", command=self._confirmar)
+        self.btn.pack(side="right")
+        ttk.Button(botones, text="Cancelar", command=self.destroy).pack(side="right", padx=8)
+        if not informe.hay_algo():
+            self.btn.state(["disabled"])
+        try:
+            self.wait_visibility()
+            self.grab_set()
+        except tk.TclError:
+            pass
+
+    def _confirmar(self):
+        self.btn.state(["disabled"])
+        try:
+            self.al_confirmar()
+        except Exception as e:  # mostramos el problema en vez de cerrar en silencio
+            messagebox.showerror("No se pudo importar", str(e), parent=self)
+            self.btn.state(["!disabled"])
+            return
+        self.destroy()
+
+
 # ── Inicio / panel de navegación ─────────────────────────────────────────
 
 class PaginaInicio(ttk.Frame):
@@ -1934,6 +1985,7 @@ class App(tk.Tk):
         self.config(menu=barra)
         archivo = tk.Menu(barra, tearoff=0)
         archivo.add_command(label="Exportar todas las escuchas a CSV…", command=self.exportar_todo)
+        archivo.add_command(label="Importar escuchas desde CSV…", command=self.importar_csv)
         archivo.add_command(label="Respaldar base de datos…", command=self.respaldar)
         archivo.add_separator()
         archivo.add_command(label="Salir", command=self._cerrar)
@@ -2118,6 +2170,24 @@ class App(tk.Tk):
         for pagina in self.paginas.values():
             if hasattr(pagina, "refrescar"):
                 pagina.refrescar()
+
+    def importar_csv(self):
+        ruta = filedialog.askopenfilename(
+            parent=self, title="Importar escuchas desde CSV",
+            filetypes=[("CSV", "*.csv"), ("Todos los archivos", "*.*")])
+        if not ruta:
+            return
+        try:
+            informe = herramientas.leer_csv_escuchas(ruta, self.db.con)
+        except (ValueError, OSError) as e:
+            messagebox.showerror("No se pudo leer el archivo", str(e), parent=self)
+            return
+        VentanaImportacionCSV(self, informe, lambda: self._aplicar_csv(informe))
+
+    def _aplicar_csv(self, informe):
+        herramientas.aplicar_importacion_csv(self.db, informe)
+        self._refrescar_catalogos()
+        messagebox.showinfo("Importación terminada", informe.resumen(), parent=self)
 
     def _guardar_actual(self, _evento=None):
         pagina = self.paginas.get(self.pagina_actual)

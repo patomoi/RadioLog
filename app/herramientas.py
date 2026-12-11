@@ -16,7 +16,8 @@ import unicodedata
 from datetime import datetime
 from pathlib import Path
 
-from .nucleo import _t, fmt_num, mostrar_frec, normalizar
+from .nucleo import (RANGOS, _t, a_khz, a_local, a_utc, banda_metros, fmt_num, mostrar_frec,
+                     normalizar, normalizar_hora, num_o_none, validar_sinpo)
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -528,6 +529,313 @@ def exportar_escuchas_csv(ruta, filas):
             w.writerow(fila)
             n += 1
     return n
+
+
+# ══════════════════════════════════════════════════════════════════════════
+#  3b. Importación de escuchas desde CSV (el mismo formato que se exporta)
+# ══════════════════════════════════════════════════════════════════════════
+# Estándar: las columnas de _COLUMNAS_CSV, separadas por ';' (al importar también se aceptan
+# ',' y tabulador), una escucha por fila. Solo «banda» y «frecuencia» son obligatorias.
+
+import io as _io
+
+_OBLIGATORIAS_CSV = ("banda", "frecuencia")
+_CATALOGOS_CSV = (("idioma", "idiomas"), ("tipo", "tipos_recepcion"), ("modo", "modos"),
+                  ("radio", "radios"), ("antena", "antenas"))
+MAX_LISTA_CSV = 12
+
+
+def _nombre_columna(texto):
+    """'Estación ' -> 'estacion' ; 'Sitio TX' -> 'sitio_tx'."""
+    return normalizar(texto).strip().replace(" ", "_")
+
+
+def _limpiar_celda(valor):
+    """Texto de una celda, sin espacios sobrantes y sin el apóstrofo que la exportación pone
+    delante de lo que Excel tomaría por una fórmula (= + - @)."""
+    s = (valor or "").strip()
+    if s[:1] == "'" and s[1:2] in ("=", "+", "-", "@", "\t", "\r"):
+        s = s[1:]
+    return s
+
+
+def _fecha_csv(txt):
+    """-> ('AAAA-MM-DD', día_primero). Acepta AAAA-MM-DD, AAAA/MM/DD, DD/MM/AAAA y DD-MM-AAAA."""
+    t = txt.strip()
+    m = re.fullmatch(r"(\d{4})[-/](\d{1,2})[-/](\d{1,2})", t)
+    if m:
+        a, mes, d = m.groups()
+        dia_primero = False
+    else:
+        m = re.fullmatch(r"(\d{1,2})[-/](\d{1,2})[-/](\d{4})", t)
+        if not m:
+            raise ValueError(f"fecha inválida {t!r} (usa AAAA-MM-DD)")
+        d, mes, a = m.groups()
+        dia_primero = True
+    try:
+        return datetime(int(a), int(mes), int(d)).strftime("%Y-%m-%d"), dia_primero
+    except ValueError:
+        raise ValueError(f"la fecha {t!r} no existe") from None
+
+
+def _hora_csv(txt):
+    """'23:05', '2305' o '23:05:41' -> 'HH:MM'."""
+    t = txt.strip()
+    if re.fullmatch(r"\d{1,2}:\d{2}:\d{2}", t):
+        t = t[:-3]
+    return normalizar_hora(t)
+
+
+def _si_no_csv(txt):
+    t = normalizar(txt).strip()
+    if not t:
+        return ""
+    if t in ("si", "yes", "true", "1"):
+        return "Sí"
+    if t in ("no", "false", "0"):
+        return "No"
+    raise ValueError(f"{txt!r} debe ser Sí o No")
+
+
+def _khz_csv(txt, banda, unidad):
+    """Frecuencia del archivo -> kHz. Sin «unidad», MW/SW se leen en kHz y FM en MHz."""
+    t = txt.strip().replace(",", ".")
+    u = normalizar(unidad).strip()
+    if u in ("khz", "mhz"):
+        try:
+            v = float(t)
+        except ValueError:
+            raise ValueError("la frecuencia debe ser un número") from None
+        if banda == "FM":
+            v = v if u == "mhz" else v / 1000
+        else:
+            v = v * 1000 if u == "mhz" else v
+        t = fmt_num(round(v, 6))
+    return a_khz(t, banda)
+
+
+def _detectar_separador(texto):
+    primera = next((linea for linea in texto.splitlines() if linea.strip()), "")
+    mejor, puntos = ";", -1
+    for sep in (";", ",", "\t"):
+        campos = next(csv.reader([primera], delimiter=sep), [])
+        n = sum(1 for c in campos if _nombre_columna(c) in _COLUMNAS_CSV)
+        if n > puntos:
+            mejor, puntos = sep, n
+    return mejor
+
+
+def _registro_csv(g):
+    """Una fila del CSV (`g(columna)` devuelve su texto) -> (dict para la tabla escuchas,
+    cuántas fechas venían con el día primero). Lanza ValueError con el motivo."""
+    dia_primero = 0
+
+    def leer(nombre, funcion):
+        try:
+            return funcion(g(nombre))
+        except ValueError as e:
+            raise ValueError(f"{nombre}: {e}") from None
+
+    def fecha(txt):
+        nonlocal dia_primero
+        if not txt:
+            return ""
+        iso, dp = _fecha_csv(txt)
+        dia_primero += dp
+        return iso
+
+    def hora(txt):
+        return _hora_csv(txt) if txt else ""
+
+    def numero(nombre):
+        return leer(nombre, lambda t: num_o_none(t, nombre.upper()))
+
+    banda = g("banda").upper()
+    if banda not in RANGOS:
+        raise ValueError("banda: debe ser MW, SW o FM")
+    if not g("frecuencia"):
+        raise ValueError("frecuencia: falta el dato")
+    khz = leer("frecuencia", lambda t: _khz_csv(t, banda, g("unidad")))
+
+    f_utc, h_utc = leer("fecha_utc", fecha), leer("hora_utc", hora)
+    f_loc, h_loc = leer("fecha_local", fecha), leer("hora_local", hora)
+    try:
+        if not f_utc and f_loc:
+            f_utc, h_utc = a_utc(f_loc, h_loc) if h_loc else (f_loc, "")
+        elif f_utc and h_utc and not f_loc:
+            f_loc, h_loc = a_local(f_utc, h_utc)
+        elif f_utc and not f_loc:
+            f_loc = f_utc
+    except (ValueError, OSError, OverflowError):
+        raise ValueError("fecha u hora fuera de rango") from None
+
+    k = numero("k")
+    if k is not None and not 0 <= k <= 9:
+        raise ValueError("k: debe estar entre 0 y 9")
+    sfi, a = numero("sfi"), numero("a")
+    sinpo = leer("sinpo", validar_sinpo)
+    rds = leer("rds", _si_no_csv) if banda == "FM" else None
+    qsl = leer("qsl", _si_no_csv) if banda != "FM" else None
+    informe = leer("informe_enviado", fecha)
+    qsl_fecha = leer("qsl_fecha", fecha)
+
+    return {
+        "fecha_utc": f_utc, "hora_utc": h_utc, "fecha_local": f_loc, "hora_local": h_loc,
+        "banda": banda,
+        "banda_m": (g("banda_m") or banda_metros(khz)) if banda == "SW" else None,
+        "frecuencia_khz": khz,
+        "estacion": g("estacion"), "pais": g("pais"), "idioma": g("idioma"),
+        "sitio_tx": g("sitio_tx"), "tipo": g("tipo"), "modo": g("modo"),
+        "sinpo": sinpo, "radio": g("radio"), "antena": g("antena"),
+        "sfi": sfi, "k": k, "a": a, "rds": rds, "qsl": qsl,
+        "informe_enviado": informe, "qsl_fecha": qsl_fecha,
+        "notas": g("notas"),
+    }, dia_primero
+
+
+class InformeCSV:
+    """Resultado de leer un CSV de escuchas: qué se importaría y qué no."""
+
+    def __init__(self, ruta):
+        self.ruta = ruta
+        self.codificacion = ""
+        self.separador = ";"
+        self.leidas = 0
+        self.registros = []          # escuchas listas para insertar
+        self.repetidas = 0           # ya estaban en la base
+        self.errores = []            # (fila, motivo)
+        self.columnas = []           # columnas reconocidas
+        self.ignoradas = []          # columnas que no son del estándar
+        self.dia_primero = 0         # fechas escritas como DD/MM/AAAA
+        self.nuevos = {}             # tabla de catálogo -> nombres nuevos
+        self.aplicado = False
+        self.respaldo = None
+
+    def hay_algo(self):
+        return bool(self.registros)
+
+    def texto(self):
+        sep = "tabulador" if self.separador == "\t" else self.separador
+        L = [f"Archivo: {Path(self.ruta).name}   ·   {self.codificacion}, separador «{sep}»", ""]
+        verbo = "importadas" if self.aplicado else "por importar"
+        L += ["ESCUCHAS",
+              f"  Filas leídas:           {self.leidas}",
+              f"  Nuevas ({verbo}): {len(self.registros)}",
+              f"  Ya existían (omitidas): {self.repetidas}",
+              f"  Con errores (omitidas): {len(self.errores)}", ""]
+        if self.dia_primero:
+            L += ["AVISOS",
+                  f"  • {self.dia_primero} fechas escritas como DD/MM/AAAA se leyeron con el día primero.",
+                  "    Si tus fechas vienen como mes/día, corrígelas en el archivo antes de importar.", ""]
+        if self.errores:
+            L.append("ERRORES (esas filas no se importan; la fila 1 es el encabezado)")
+            L += [f"  • fila {n}: {motivo}" for n, motivo in self.errores[:MAX_LISTA_CSV]]
+            if len(self.errores) > MAX_LISTA_CSV:
+                L.append(f"  … y {len(self.errores) - MAX_LISTA_CSV} más")
+            L.append("")
+        if self.ignoradas:
+            L += ["COLUMNAS IGNORADAS (no son del estándar)", "  " + ", ".join(self.ignoradas), ""]
+        if self.nuevos:
+            L.append("SE AGREGARÁN A LOS CATÁLOGOS" if not self.aplicado else "AGREGADOS A LOS CATÁLOGOS")
+            for tabla, nombres in self.nuevos.items():
+                L.append(f"  • {tabla}: " + ", ".join(nombres))
+            L.append("")
+        if self.respaldo:
+            L.append(f"Respaldo de la base antes de importar: {Path(self.respaldo).name}")
+        return "\n".join(L).rstrip() + "\n"
+
+    def resumen(self):
+        partes = [f"{len(self.registros)} escuchas importadas"]
+        if self.repetidas:
+            partes.append(f"{self.repetidas} ya existían")
+        if self.errores:
+            partes.append(f"{len(self.errores)} filas con errores omitidas")
+        txt = "; ".join(partes) + "."
+        if self.respaldo:
+            txt += f"\n\nRespaldo: {Path(self.respaldo).name}"
+        return txt
+
+
+def leer_csv_escuchas(ruta, con):
+    """Lee un CSV de escuchas y arma un InformeCSV (vista previa: no escribe nada).
+    Lanza ValueError si el archivo no tiene el formato de RadioLog."""
+    inf = InformeCSV(ruta)
+    datos = Path(ruta).read_bytes()
+    try:
+        texto, inf.codificacion = datos.decode("utf-8-sig"), "UTF-8"
+    except UnicodeDecodeError:
+        texto, inf.codificacion = datos.decode("latin-1"), "Latin-1"
+    if not texto.strip():
+        raise ValueError("El archivo está vacío.")
+    inf.separador = _detectar_separador(texto)
+    try:
+        lector = csv.reader(_io.StringIO(texto, newline=""), delimiter=inf.separador)
+        encabezado = next((f for f in lector if any(c.strip() for c in f)), [])
+        cols = {}
+        for i, nombre in enumerate(encabezado):
+            k = _nombre_columna(nombre)
+            if not k:
+                continue
+            if k not in _COLUMNAS_CSV:
+                inf.ignoradas.append(nombre.strip())
+            elif k not in cols:
+                cols[k] = i
+        faltan = [c for c in _OBLIGATORIAS_CSV if c not in cols]
+        if faltan:
+            raise ValueError("Este archivo no tiene el formato de RadioLog: falta la columna "
+                             + ", ".join(faltan) + ".\n\nColumnas del estándar: " + ", ".join(_COLUMNAS_CSV)
+                             + ".\nLo más simple es partir de un archivo exportado con "
+                               "Archivo > Exportar todas las escuchas a CSV…")
+        inf.columnas = list(cols)
+        previas = {(r[0] or "", r[1] or "", r[2], round(r[3], 3), r[4] or "") for r in con.execute(
+            "SELECT fecha_utc, hora_utc, banda, frecuencia_khz, estacion FROM escuchas")}
+        for n, fila in enumerate(lector, start=2):
+            if not any(c.strip() for c in fila):
+                continue
+            inf.leidas += 1
+
+            def g(columna, fila=fila):
+                i = cols.get(columna)
+                return _limpiar_celda(fila[i]) if i is not None and i < len(fila) else ""
+
+            try:
+                reg, dp = _registro_csv(g)
+            except ValueError as e:
+                inf.errores.append((n, str(e)))
+                continue
+            inf.dia_primero += dp
+            llave = (reg["fecha_utc"], reg["hora_utc"], reg["banda"],
+                     round(reg["frecuencia_khz"], 3), reg["estacion"])
+            if llave in previas:
+                inf.repetidas += 1
+                continue
+            inf.registros.append(reg)
+    except csv.Error as e:
+        raise ValueError(f"No se pudo leer el archivo como CSV: {e}") from None
+    for campo, tabla in _CATALOGOS_CSV:
+        existentes = {r[0] for r in con.execute(f"SELECT nombre FROM {tabla}")}
+        nuevos = sorted({r[campo] for r in inf.registros if r[campo]} - existentes)
+        if nuevos:
+            inf.nuevos[tabla] = nuevos
+    return inf
+
+
+def aplicar_importacion_csv(db, inf):
+    """Guarda las escuchas del informe (antes hace un respaldo de la base). Todo o nada:
+    si algo falla, no queda ninguna parte aplicada. Devuelve cuántas escuchas importó."""
+    if not inf.registros:
+        return 0
+    inf.respaldo = db.respaldar()
+    columnas = list(inf.registros[0])
+    sql = (f"INSERT INTO escuchas ({', '.join(columnas)}) "
+           f"VALUES ({', '.join('?' for _ in columnas)})")
+    with db.con:
+        db.con.executemany(sql, [tuple(r[c] for c in columnas) for r in inf.registros])
+        for tabla, nombres in inf.nuevos.items():
+            db.con.executemany(f"INSERT OR IGNORE INTO {tabla} (nombre) VALUES (?)",
+                               [(nombre,) for nombre in nombres])
+    inf.aplicado = True
+    return len(inf.registros)
 
 
 _ENCABEZADO_CHIRP = ["Location", "Name", "Frequency", "Duplex", "Offset", "Tone", "rToneFreq",

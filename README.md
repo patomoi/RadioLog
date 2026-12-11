@@ -13,7 +13,7 @@ sin dependencias externas para el uso normal.
   automática, SINPO, receptor, antena e índices solares.
 - **Avisos al guardar**: si ya tenías esa estación en esa frecuencia (↺) y si es una estación o un país nuevo (★).
 - **Historial** con filtros (texto, banda, país, idioma, fechas, frecuencia, QSL, novedad), orden por columna
-  y exportación a CSV.
+  y exportación e importación de CSV.
 - **Directorio de frecuencias VHF/UHF** con servicio, tono, modo y parámetros propios de cada modo digital
   (por ejemplo TG, CC y slot en DMR), definibles para cualquier modo.
 - **Horarios de emisoras** a partir del CSV de [EiBi](http://www.eibispace.de): qué está al aire a una hora
@@ -79,6 +79,34 @@ RadioLog no descarga nada por su cuenta.
 3. Cada temporada, importa el archivo nuevo: reemplaza al anterior.
 
 Todas las horas son UTC.
+
+## Importar y exportar escuchas (CSV)
+
+- **Exportar:** `Archivo > Exportar todas las escuchas a CSV…` (todo el registro) o, en la página
+  Escuchas, `Exportar CSV…` (lo que ves en la tabla). El archivo usa `;`, coma decimal y UTF-8 con BOM,
+  así que se abre con doble clic en Excel o LibreOffice.
+- **Importar:** `Archivo > Importar escuchas desde CSV…`. Muestra una vista previa (nuevas, repetidas y
+  con errores), hace un respaldo de la base y recién entonces guarda. Importar dos veces el mismo
+  archivo no duplica nada.
+
+El archivo tiene una fila de encabezado y una escucha por fila. Solo `banda` y `frecuencia` son
+obligatorias; el resto de las columnas es opcional y el orden da igual.
+
+| Columna | Formato |
+|---|---|
+| `fecha_utc`, `hora_utc` | `AAAA-MM-DD`, `HH:MM` (también `DD/MM/AAAA`, con el día primero, y `HHMM`) |
+| `fecha_local`, `hora_local` | igual; si falta una de las dos horas, se calcula desde la otra |
+| `banda` | **obligatoria**: `MW`, `SW` o `FM` |
+| `frecuencia` | **obligatoria**: kHz en MW y SW, MHz en FM; si viene la columna `unidad` (`kHz` o `MHz`), se respeta |
+| `banda_m` | `49m`, `31m`… (solo SW; si falta, se calcula) |
+| `estacion`, `pais`, `idioma`, `sitio_tx`, `tipo`, `modo`, `radio`, `antena`, `notas` | texto libre |
+| `sinpo` | 5 dígitos del 1 al 5 (por ejemplo `45434`), o 3 (SIO) |
+| `sfi`, `k`, `a` | números (`k` de 0 a 9) |
+| `rds` (FM), `qsl` (MW y SW) | `Sí` / `No` |
+| `informe_enviado`, `qsl_fecha` | fechas |
+
+Al importar también se aceptan `,` y tabulador como separador, y punto o coma decimal. Lo más simple
+para partir es exportar un archivo desde RadioLog y usarlo como modelo.
 
 ## Importar una planilla (herramienta de terminal)
 
